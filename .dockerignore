@@ -1,0 +1,10 @@
+node_modules
+dist
+dist-server
+.test-build
+data.db*
+uploads
+.git
+.env*
+.claude
+src/server/render-bundle.generated.ts

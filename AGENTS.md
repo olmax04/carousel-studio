@@ -14,7 +14,8 @@
   Для другого файла подставить его путь; выход лежит в `.test-build/<путь от src>/<имя>.test.mjs`.
 - Полный сьют: `pnpm test` — список файлов задан в `package.json`; новый тестовый файл нужно добавить туда. Гоняется в CI, локально не запускать.
 - Сборка: `pnpm build` — делает CI, вручную не запускать. Собирает клиент в `dist/` и сервер в `dist-server/main.mjs` (esbuild, зависимости из `node_modules` не бандлятся).
-- Запуск: `pnpm dev` (Vite + API через `tsx watch`, порт API 8787), `pnpm start` (собранный сервер, раздаёт и `dist/`). Для серверного рендера один раз: `pnpm exec playwright install chromium`.
+- Docker: `docker compose up -d --build` — всё приложение (production-сборка, Chromium внутри) на `http://localhost:8787`, внутри контейнера `HOST=0.0.0.0`, а порт опубликован только на `127.0.0.1` хоста; данные в томе `data` (`/data`). Логи `docker compose logs -f`, остановка `docker compose down` (данные остаются), `docker compose down -v` — стереть данные. Образ — `Dockerfile`, сервис — `compose.yaml`.
+- Запуск: `pnpm dev` (Vite + API через `node --watch-path=src --import tsx`, `.env` грузит `scripts/load-env.mjs`, порт API 8787), `pnpm start` (собранный сервер, раздаёт и `dist/`). Для серверного рендера один раз: `pnpm exec playwright install chromium`.
 
 CI (`.github/workflows/ci.yml`, статус `CI`) на каждый push и PR: gitleaks, lint, typecheck, build, полный сьют.
 

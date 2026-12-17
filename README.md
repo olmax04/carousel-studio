@@ -52,7 +52,28 @@ Note that *Carousel Ads* is a separate paid ads product, unrelated to this.
 Use the **LinkedIn Carousel** canvas size (1080x1350, 4:5). It takes up the most room
 on a phone screen. Exports are assembled in the browser, so nothing leaves the machine.
 
-## Запуск локально
+## Запуск
+
+### Docker (основной способ)
+
+Нужен Docker с Compose (Docker Desktop). Из корня репозитория:
+
+```bash
+docker compose up -d --build   # собрать образ и поднять приложение в фоне
+```
+
+Редактор и API — на `http://localhost:8787` (один контейнер, production-сборка, Chromium для серверного рендера уже внутри). Контейнер перезапускается сам, пока его не остановить.
+
+```bash
+docker compose ps               # статус, включая healthcheck
+docker compose logs -f          # логи
+docker compose down             # остановить; данные остаются
+docker compose down -v          # остановить и стереть все данные
+```
+
+Дизайны (SQLite) и загрузки лежат в Docker-томе `data` (внутри контейнера — `/data`), поэтому переживают перезапуск и пересборку. Ключи из `.env` (если файл есть) подхватываются автоматически; `HOST`, `PORT`, `DATABASE_PATH` и `UPLOADS_DIR` задаёт `compose.yaml`. Порт открыт только на `127.0.0.1` хоста.
+
+### Локально без Docker
 
 Нужны Node.js 24 (см. `.nvmrc`) и pnpm.
 
