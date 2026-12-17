@@ -2,6 +2,8 @@
 // provisions for `storage: true`). The bucket is handed in per request by the
 // middleware in index.ts.
 
+import type { R2Bucket } from "@cloudflare/workers-types/latest";
+
 let _bucket: R2Bucket;
 
 export function initUploads(bucket: R2Bucket) {
