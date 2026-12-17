@@ -6,6 +6,7 @@ import type { Generation } from "../lib/generation-poll";
 import { formatPrice } from "../lib/offer-labels";
 import type { Carousel } from "./carousel-card";
 import { ScreenHeader } from "./screen-header";
+import { VidoroButton } from "./vidoro-picker";
 
 type OfferDetail = Offer & { generation: Generation | null; carousels: Carousel[] };
 
@@ -54,10 +55,13 @@ export function OffersList({ navigate }: { navigate: (to: string) => void }) {
     <div class="h-full overflow-y-auto bg-background">
       <ScreenHeader navigate={navigate} back={{ to: "/", label: "Дизайны" }} title="Карусели">
         {offers && offers.length > 0 && (
-          <a class="btn btn-primary no-underline" href="/offers/new" onClick={open("/offers/new")}>
-            <Plus size={16} />
-            Новый оффер
-          </a>
+          <>
+            <VidoroButton navigate={navigate} />
+            <a class="btn btn-primary no-underline" href="/offers/new" onClick={open("/offers/new")}>
+              <Plus size={16} />
+              Новый оффер
+            </a>
+          </>
         )}
       </ScreenHeader>
 
@@ -76,10 +80,13 @@ export function OffersList({ navigate }: { navigate: (to: string) => void }) {
             <p class="text-body-sm text-muted mb-4">
               Оффер — это объект с фото, ценой и описанием. Из него Claude соберёт карусель на каждый выбранный язык.
             </p>
-            <a class="btn btn-primary no-underline" href="/offers/new" onClick={open("/offers/new")}>
-              <Plus size={16} />
-              Новый оффер
-            </a>
+            <div class="flex items-center justify-center gap-2">
+              <VidoroButton navigate={navigate} />
+              <a class="btn btn-primary no-underline" href="/offers/new" onClick={open("/offers/new")}>
+                <Plus size={16} />
+                Новый оффер
+              </a>
+            </div>
           </div>
         ) : (
           <>

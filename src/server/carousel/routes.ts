@@ -10,7 +10,7 @@ import { getUpload } from "../uploads.js";
 import { contentDisposition, exportCarousel, exportOffer, ExportError } from "./export.js";
 import type { CarouselGenerator, Language } from "./generator.js";
 import { MAX_PHOTOS, loadTheme, startGeneration, type GenerationRow, type Offer } from "./generations.js";
-import { listThemes } from "./themes.js";
+import { isTemplateDesign, listThemes } from "./themes.js";
 
 export interface CarouselRouteDeps {
   db: Database;
@@ -37,7 +37,7 @@ const exportErrors = {
   503: error("Renderer unavailable"),
 };
 
-const OfferBodySchema = z.object({
+export const OfferBodySchema = z.object({
   kind: z.enum(["sale", "rent"]),
   title: z.string().trim().min(1).max(200),
   location: z.string().max(200).default(""),
@@ -59,7 +59,7 @@ const OfferBodySchema = z.object({
   brand_kit_id: z.string().nullable().default(null).describe("Its first logo fills the theme's logo slots; none removes them"),
 });
 
-const OfferSchema = OfferBodySchema.extend({ id: z.string(), created_at: z.string(), updated_at: z.string() });
+export const OfferSchema = OfferBodySchema.extend({ id: z.string(), created_at: z.string(), updated_at: z.string() });
 
 const GenerationSchema = z.object({
   id: z.string(),
@@ -97,7 +97,7 @@ const ThemeSchema = z.object({
   roles: z.array(z.enum(["cover", "gallery", "cta"])),
 });
 
-type OfferRow = Omit<Offer, "features" | "photos" | "languages"> & { features: string; photos: string; languages: string; created_at: string; updated_at: string };
+export type OfferRow = Omit<Offer, "features" | "photos" | "languages"> & { features: string; photos: string; languages: string; created_at: string; updated_at: string };
 type CarouselRow = Omit<z.infer<typeof CarouselSchema>, "hashtags" | "alt_texts" | "warnings"> & { hashtags: string; alt_texts: string; warnings: string };
 
 const list = <T>(raw: string): T[] => {
@@ -109,10 +109,22 @@ const list = <T>(raw: string): T[] => {
   }
 };
 
-const toOffer = (row: OfferRow) => ({ ...row, features: list<string>(row.features), photos: list<string>(row.photos), languages: list<Language>(row.languages) });
+export const toOffer = (row: OfferRow) => ({ ...row, features: list<string>(row.features), photos: list<string>(row.photos), languages: list<Language>(row.languages) });
 const toCarousel = (row: CarouselRow) => ({
   ...row, hashtags: list<string>(row.hashtags), alt_texts: list<string>(row.alt_texts), warnings: list<z.infer<typeof WarningSchema>>(row.warnings),
 });
+
+export const THEME_NOT_TEMPLATE = "theme_design_id: the theme must be a template design (GET /api/themes).";
+
+export async function insertOffer(db: Database, body: z.infer<typeof OfferBodySchema>) {
+  const row = await db.get<OfferRow>(
+    `INSERT INTO offers (kind, title, location, price, currency, area_m2, rooms, floor, features, description, cta, contact, photos, languages, theme_design_id, brand_kit_id)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *`,
+    [body.kind, body.title, body.location, body.price, body.currency, body.area_m2, body.rooms, body.floor, JSON.stringify(body.features),
+      body.description, body.cta, body.contact, JSON.stringify(body.photos), JSON.stringify(body.languages), body.theme_design_id, body.brand_kit_id],
+  );
+  return toOffer(row!);
+}
 
 export function mountCarouselRoutes(app: OpenAPIHono, { db, storage, generator, model, renderPage }: CarouselRouteDeps) {
   const { query, get, run } = db;
@@ -134,10 +146,7 @@ export function mountCarouselRoutes(app: OpenAPIHono, { db, storage, generator, 
     for (const url of body.photos ?? []) {
       if (!await getUpload(storage, url.slice("/api/uploads/".length))) return `photos: ${url} is not an uploaded file.`;
     }
-    if (body.theme_design_id !== undefined &&
-      !await get("SELECT id FROM designs WHERE id = ? AND is_template = 1", [body.theme_design_id])) {
-      return "theme_design_id: the theme must be a template design (GET /api/themes).";
-    }
+    if (body.theme_design_id !== undefined && !await isTemplateDesign(db, body.theme_design_id)) return THEME_NOT_TEMPLATE;
     if (body.brand_kit_id && !await get("SELECT id FROM brand_kits WHERE id = ?", [body.brand_kit_id])) {
       return "brand_kit_id: no brand kit with this id.";
     }
@@ -166,13 +175,7 @@ export function mountCarouselRoutes(app: OpenAPIHono, { db, storage, generator, 
     const body = c.req.valid("json");
     const invalid = await invalidReference(body);
     if (invalid) return c.json({ error: invalid }, 400);
-    const row = await get<OfferRow>(
-      `INSERT INTO offers (kind, title, location, price, currency, area_m2, rooms, floor, features, description, cta, contact, photos, languages, theme_design_id, brand_kit_id)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *`,
-      [body.kind, body.title, body.location, body.price, body.currency, body.area_m2, body.rooms, body.floor, JSON.stringify(body.features),
-        body.description, body.cta, body.contact, JSON.stringify(body.photos), JSON.stringify(body.languages), body.theme_design_id, body.brand_kit_id],
-    );
-    return c.json(toOffer(row!), 201);
+    return c.json(await insertOffer(db, body), 201);
   });
 
   app.openapi(createRoute({

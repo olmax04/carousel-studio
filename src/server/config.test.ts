@@ -68,3 +68,30 @@ test("ANTHROPIC_API_KEY and CAROUSEL_MODEL are read from the environment, empty 
     assert.equal(unset.carouselModel, "claude-sonnet-5-5", `default model from ${JSON.stringify(env)}`);
   }
 });
+
+// The VIDORO import's settings: the API base URL and an optional organization.
+async function vidoroConfig(env: Record<string, string>) {
+  return ((await loadConfig(env)) as Awaited<ReturnType<typeof loadConfig>> & { vidoro?: { apiUrl: string; organizationId?: string } }).vidoro;
+}
+
+test("VIDORO_API_URL turns the VIDORO import on with its trailing slash trimmed and the organization from VIDORO_ORGANIZATION_ID; unset or empty leaves it off", async () => {
+  const set = await vidoroConfig({ VIDORO_API_URL: "https://api.vidoro.net/api/v1/", VIDORO_ORGANIZATION_ID: "6f1c2a7e-3b0d-4c55-9a8e-1d2f3a4b5c6d" });
+  assert.ok(set, "VIDORO is configured");
+  assert.equal(set.apiUrl, "https://api.vidoro.net/api/v1");
+  assert.equal(set.organizationId, "6f1c2a7e-3b0d-4c55-9a8e-1d2f3a4b5c6d");
+
+  const allOrganizations = await vidoroConfig({ VIDORO_API_URL: "http://localhost:4000/api/v1", VIDORO_ORGANIZATION_ID: "" });
+  assert.ok(allOrganizations, "an http URL is accepted too");
+  assert.equal(allOrganizations.apiUrl, "http://localhost:4000/api/v1");
+  assert.equal(allOrganizations.organizationId, undefined, "an empty organization id counts as none");
+
+  for (const env of [{}, { VIDORO_API_URL: "" }, { VIDORO_API_URL: "", VIDORO_ORGANIZATION_ID: "6f1c2a7e-3b0d-4c55-9a8e-1d2f3a4b5c6d" }] as Record<string, string>[]) {
+    assert.equal(await vidoroConfig(env), undefined, `VIDORO is off for ${JSON.stringify(env)}`);
+  }
+});
+
+test("a VIDORO_API_URL that is not an http(s) address is refused by name", async () => {
+  for (const value of ["ftp://x", "api.vidoro.net/api/v1", "not a url"]) {
+    await assert.rejects(async () => loadConfig({ VIDORO_API_URL: value }), /VIDORO_API_URL/, `refuses ${JSON.stringify(value)}`);
+  }
+});

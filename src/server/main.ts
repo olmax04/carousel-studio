@@ -12,6 +12,7 @@ import { createPlaywrightRenderer, redactEndpoint } from "./render/playwright.js
 import { seedTemplates } from "./seed-templates.js";
 import { createLocalStorage } from "./storage/local.js";
 import { createR2Client, createR2Storage } from "./storage/r2.js";
+import { createVidoroClient } from "./vidoro/client.js";
 
 const config = await loadConfig(process.env);
 const db = await openDatabase(config.databasePath);
@@ -26,8 +27,10 @@ const renderer = createPlaywrightRenderer({ wsEndpoint: config.renderer.wsEndpoi
 const generator = config.anthropicApiKey
   ? createClaudeGenerator({ client: new Anthropic({ apiKey: config.anthropicApiKey, timeout: 600_000, maxRetries: 1 }), model: config.carouselModel })
   : undefined;
+// Without VIDORO_API_URL the VIDORO import answers 503.
+const vidoro = config.vidoro ? createVidoroClient(config.vidoro) : undefined;
 const app = createServerApp({
-  db, storage, renderer, generator,
+  db, storage, renderer, generator, vidoro,
   config: { openrouterApiKey: config.openrouterApiKey, carouselModel: config.carouselModel },
 });
 
@@ -42,6 +45,7 @@ const server = serve({ fetch: app.fetch, hostname: config.host, port: config.por
   const render = config.renderer.wsEndpoint ? `remote ${redactEndpoint(config.renderer.wsEndpoint)}` : "local chromium";
   const carousels = generator ? config.carouselModel : "off, no ANTHROPIC_API_KEY";
   console.log(`carousel-studio API on http://${address}:${port} (storage: ${config.storage.driver}, render: ${render}, carousels: ${carousels})`);
+  console.log(`VIDORO: ${config.vidoro ? config.vidoro.apiUrl : "off, no VIDORO_API_URL"}`);
 });
 
 let stopping = false;

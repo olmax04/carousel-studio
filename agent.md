@@ -92,6 +92,14 @@ a blank line, hashtags) and `alt-texts.txt` (one `NN: text` line per slide). `GE
 puts the newest carousel of each language, if it is approved, in folders `sk/`, `ru/`, `pl/`, `en/`. A draft
 or nothing approved answers 409, an unavailable renderer 503.
 
+To start from a property in the VIDORO CRM instead, find it with `GET /api/vidoro/objects?query=` (matches the
+VIDORO id, title, location and property type; at most 60 items, `total` counts all matches) and
+`POST /api/vidoro/objects/{id}/import` (optional `theme_design_id`, `languages`). The new offer gets the
+object's fields, its first 20 photos as uploads, the given theme (default: «Estate», else the first theme) and
+all four languages unless given; importing the same object again refreshes that offer's VIDORO fields and keeps
+the user's texts, theme and languages. It needs `VIDORO_API_URL` in the server's environment (503 without it,
+502 when VIDORO does not answer).
+
 ### Themes
 A theme is a design marked as a template whose pages are titled `cover`, `gallery` and `cta` (case does not
 matter; only `cover` is required). A carousel is the cover, then the theme's other pages unchanged, one gallery
