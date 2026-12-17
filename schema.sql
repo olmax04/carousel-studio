@@ -117,6 +117,17 @@ CREATE INDEX IF NOT EXISTS idx_carousels_offer ON carousels(offer_id);
 CREATE INDEX IF NOT EXISTS idx_carousels_generation ON carousels(generation_id);
 CREATE INDEX IF NOT EXISTS idx_carousels_design ON carousels(design_id);
 
+-- VIDORO CRM objects imported as offers (POST /api/vidoro/objects/{id}/import):
+-- importing the same object again refreshes its offer instead of adding one.
+CREATE TABLE IF NOT EXISTS vidoro_imports (
+  vidoro_id TEXT PRIMARY KEY,
+  offer_id TEXT NOT NULL UNIQUE,
+  -- JSON: the VIDORO photo URLs (first 20) last downloaded
+  source_photos TEXT NOT NULL DEFAULT '[]',
+  imported_at TEXT DEFAULT (datetime('now')),
+  FOREIGN KEY (offer_id) REFERENCES offers(id) ON DELETE CASCADE
+);
+
 -- Starter templates are NOT seeded here: the server applies this file on every
 -- start, so the rows live in src/server/seed-templates.ts and are inserted by
 -- seedTemplates() at startup, once, while the table is empty.

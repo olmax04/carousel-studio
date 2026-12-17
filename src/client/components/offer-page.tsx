@@ -21,6 +21,7 @@ import type { Carousel } from "./carousel-card";
 import { OfferCarousels } from "./offer-carousels";
 import { OfferPhotos } from "./offer-photos";
 import { ScreenHeader } from "./screen-header";
+import { VidoroButton } from "./vidoro-picker";
 
 interface Theme {
   id: string;
@@ -184,6 +185,7 @@ export function OfferPage({ offerId, navigate }: { offerId: string | null; navig
           ) : (
             dirty && <span class="text-fine text-muted">Есть несохранённые изменения</span>
           )}
+          {!offerId && <VidoroButton navigate={leave} />}
           <button
             type="submit"
             form="offer-form"

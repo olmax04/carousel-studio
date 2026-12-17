@@ -22,6 +22,11 @@ export interface Theme {
 }
 
 /** Template designs that have at least a cover page, newest edit first. */
+/** Whether an offer may name the design as its theme. */
+export async function isTemplateDesign(db: Database, designId: string): Promise<boolean> {
+  return !!await db.get("SELECT id FROM designs WHERE id = ? AND is_template = 1", [designId]);
+}
+
 export async function listThemes(db: Database): Promise<Theme[]> {
   const designs = await db.query<{ id: string; name: string; width: number; height: number }>(
     "SELECT id, name, width, height FROM designs WHERE is_template = 1 ORDER BY updated_at DESC, rowid DESC",

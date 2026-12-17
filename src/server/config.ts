@@ -16,6 +16,8 @@ export interface Config {
   /** Unset: the carousel pipeline cannot generate (POST /api/offers/{id}/generate answers 503). */
   anthropicApiKey?: string;
   carouselModel: string;
+  /** Unset: the VIDORO import is off (GET /api/vidoro/objects answers 503). */
+  vidoro?: { apiUrl: string; organizationId?: string };
 }
 
 const R2_KEYS = ["R2_ACCOUNT_ID", "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY", "R2_BUCKET"] as const;
@@ -42,6 +44,13 @@ function wsEndpoint(env: Env) {
   return value;
 }
 
+function vidoroConfig(env: Env) {
+  const value = env.VIDORO_API_URL;
+  if (!value) return undefined;
+  if (!["http:", "https:"].includes(URL.parse(value)?.protocol ?? "")) throw new Error(`VIDORO_API_URL must be an http:// or https:// address, got ${JSON.stringify(value)}.`);
+  return { apiUrl: value.replace(/\/+$/, ""), organizationId: env.VIDORO_ORGANIZATION_ID || undefined };
+}
+
 export async function loadConfig(env: Env): Promise<Config> {
   const port = Number(env.PORT || 8787);
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error(`PORT must be a TCP port, got ${JSON.stringify(env.PORT)}.`);
@@ -56,5 +65,6 @@ export async function loadConfig(env: Env): Promise<Config> {
     openrouterApiKey: env.OPENROUTER_API_KEY || undefined,
     anthropicApiKey: env.ANTHROPIC_API_KEY || undefined,
     carouselModel: env.CAROUSEL_MODEL || "claude-sonnet-5-5",
+    vidoro: vidoroConfig(env),
   };
 }
