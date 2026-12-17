@@ -51,3 +51,20 @@ test("PLAYWRIGHT_WS_ENDPOINT takes a ws: or wss: address as is and refuses anyth
     await assert.rejects(async () => loadConfig({ PLAYWRIGHT_WS_ENDPOINT: value }), /PLAYWRIGHT_WS_ENDPOINT/, `refuses ${JSON.stringify(value)}`);
   }
 });
+
+// The carousel pipeline's settings: the Anthropic key and the model id.
+async function carouselConfig(env: Record<string, string>) {
+  return (await loadConfig(env)) as Awaited<ReturnType<typeof loadConfig>> & { anthropicApiKey?: string; carouselModel?: string };
+}
+
+test("ANTHROPIC_API_KEY and CAROUSEL_MODEL are read from the environment, empty counts as missing, and the model defaults to claude-sonnet-5-5", async () => {
+  const set = await carouselConfig({ ANTHROPIC_API_KEY: "sk-ant-test", CAROUSEL_MODEL: "claude-opus-5-5" });
+  assert.equal(set.anthropicApiKey, "sk-ant-test");
+  assert.equal(set.carouselModel, "claude-opus-5-5");
+
+  for (const env of [{}, { ANTHROPIC_API_KEY: "", CAROUSEL_MODEL: "" }] as Record<string, string>[]) {
+    const unset = await carouselConfig(env);
+    assert.equal(unset.anthropicApiKey, undefined, `no key from ${JSON.stringify(env)}`);
+    assert.equal(unset.carouselModel, "claude-sonnet-5-5", `default model from ${JSON.stringify(env)}`);
+  }
+});
