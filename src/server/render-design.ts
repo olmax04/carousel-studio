@@ -19,9 +19,10 @@ const ErrorBody = z.object({ error: z.string() });
 const renderError = { description: "Render unavailable", content: { "application/json": { schema: ErrorBody } } };
 // Rendered PNGs kept in memory, keyed by the page HTML they came from.
 const CACHE_ENTRIES = 50;
-// Photos larger than this on their long edge are inlined downscaled, so a page of
-// phone photos stays under the input limit; kept per upload key, which never changes.
-const MAX_INLINE_EDGE = 2160;
+const CACHE_BYTES = 64 * 1024 * 1024;
+// Photos longer than the output's long edge, and at least this, are inlined downscaled,
+// so a page of phone photos stays under the input limit; kept per upload key, which never changes.
+const MIN_INLINE_EDGE = 2160;
 const DOWNSCALABLE = /^image\/(png|jpeg|webp)$/;
 const DOWNSCALED_ENTRIES = 20;
 
@@ -50,9 +51,14 @@ export const renderDesignRoute = createRoute({
 
 export class RenderInputError extends Error {}
 
-/** Least recently used first; a hit moves the entry to the end. */
-function lru<T>(entries: number) {
+/** Least recently used first; a hit moves the entry to the end. With size, also bounded by the entries' total size. */
+function lru<T>(entries: number, maxSize = Infinity, size: (value: T) => number = () => 0) {
   const map = new Map<string, T>();
+  let total = 0;
+  const remove = (key: string) => {
+    total -= size(map.get(key)!);
+    map.delete(key);
+  };
   return {
     get(key: string) {
       const value = map.get(key);
@@ -62,22 +68,31 @@ function lru<T>(entries: number) {
       }
       return value;
     },
+    /** A value larger than the whole cache is not kept. */
     set(key: string, value: T) {
-      if (map.size >= entries) map.delete(map.keys().next().value!);
+      const added = size(value);
+      if (added > maxSize) return;
+      if (map.has(key)) remove(key);
+      while (map.size >= entries || (map.size > 0 && total + added > maxSize)) remove(map.keys().next().value!);
       map.set(key, value);
+      total += added;
+    },
+    /** Removes the entry while it still holds this value. */
+    delete(key: string, value: T) {
+      if (map.get(key) === value) remove(key);
     },
   };
 }
 
-interface Downscaled { contentType: string; bytes: Uint8Array; factor: number }
+interface Inline { contentType: string; bytes: Uint8Array; factor: number }
 
-/** The photo upright at most MAX_INLINE_EDGE on its long edge, or null when it already fits. */
-async function downscale(bytes: Uint8Array): Promise<Downscaled | null> {
+/** The photo upright at most maxEdge on its long edge, or null when it already fits. */
+export async function downscalePhoto(bytes: Uint8Array, maxEdge: number): Promise<Inline | null> {
   try {
     const meta = await sharp(bytes).metadata();
     const width = meta.autoOrient?.width ?? meta.width;
     const height = meta.autoOrient?.height ?? meta.height;
-    const factor = MAX_INLINE_EDGE / Math.max(width, height);
+    const factor = maxEdge / Math.max(width, height);
     if (factor >= 1) return null;
     const resized = sharp(bytes).rotate().resize({ width: Math.round(width * factor), height: Math.round(height * factor), fit: "fill" });
     const png = meta.hasAlpha;
@@ -117,12 +132,15 @@ function* objects(value: unknown): Generator<Record<string, unknown>> {
   for (const child of Object.values(record)) yield* objects(child);
 }
 
-async function prepareAssets(canvas: Record<string, unknown>, storage: Storage, downscaled: ReturnType<typeof lru<Downscaled>>, initialSize: number) {
+/** Reads an upload for inlining; with maxEdge, a photo longer than that comes downscaled. */
+type LoadUpload = (key: string, types: RegExp, maxEdge?: number) => Promise<Inline>;
+
+async function prepareAssets(canvas: Record<string, unknown>, storage: Storage, load: LoadUpload, maxEdge: number, initialSize: number) {
   let remaining = MAX_INPUT_BYTES - initialSize;
   const assets = new Map<string, { data: string; factor: number }>();
   const families = new Set<string>();
 
-  /** The upload as a data URI; with fit, a photo over MAX_INLINE_EDGE comes downscaled by factor. */
+  /** The upload as a data URI; with fit, a photo over maxEdge comes downscaled by factor. */
   async function inlineUpload(url: string, types: RegExp, fit = false) {
     const match = LOCAL_UPLOAD.exec(url);
     if (!match) throw new RenderInputError("Import linked images into this workspace before rendering.");
@@ -130,15 +148,8 @@ async function prepareAssets(canvas: Record<string, unknown>, storage: Storage, 
     const cached = assets.get(cacheKey);
     if (cached) return cached;
     const key = uploadKey(match[1]);
-    let inline = key && fit ? downscaled.get(key) ?? null : null;
-    if (!inline) {
-      const object = key && await storage.get(key);
-      if (!object) throw new RenderInputError("An image or font used in this page could not be found.");
-      if (!types.test(object.contentType)) throw new RenderInputError("An image or font used in this page has an unsupported file type.");
-      inline = fit && DOWNSCALABLE.test(object.contentType) ? await downscale(object.bytes) : null;
-      if (inline) downscaled.set(key!, inline);
-      else inline = { contentType: object.contentType, bytes: object.bytes, factor: 1 };
-    }
+    if (!key) throw new RenderInputError("An image or font used in this page could not be found.");
+    const inline = await load(key, types, fit ? maxEdge : undefined);
     const encodedBytes = Math.ceil(inline.bytes.length / 3) * 4;
     if (encodedBytes > remaining) throw new RenderInputError("This page exceeds the render input limit.");
     remaining -= encodedBytes;
@@ -205,9 +216,36 @@ export type RenderPage = (input: {
  * for the life of these deps. Throws RenderInputError for a page that cannot be rendered
  * as saved, and the renderer's own errors (RendererUnavailableError when it is down).
  */
-export function createPageRenderer({ storage, renderer }: { storage: Storage; renderer: Renderer }): RenderPage {
-  const pngs = lru<Uint8Array>(CACHE_ENTRIES);
-  const downscaled = lru<Downscaled>(DOWNSCALED_ENTRIES);
+export function createPageRenderer({ storage, renderer, downscale = downscalePhoto, pngCacheBytes = CACHE_BYTES }: {
+  storage: Storage;
+  renderer: Renderer;
+  /** Tests count or replace the downscaling. */
+  downscale?: typeof downscalePhoto;
+  pngCacheBytes?: number;
+}): RenderPage {
+  const pngs = lru<Uint8Array>(CACHE_ENTRIES, pngCacheBytes, (png) => png.byteLength);
+  // Pending reads too, so concurrent renders of the same photo downscale it once.
+  const downscaled = lru<Promise<Inline>>(DOWNSCALED_ENTRIES);
+
+  const load: LoadUpload = (key, types, maxEdge) => {
+    const cacheKey = `${maxEdge}:${key}`;
+    const cached = maxEdge ? downscaled.get(cacheKey) : undefined;
+    if (cached) return cached;
+    const pending = (async () => {
+      const object = await storage.get(key);
+      if (!object) throw new RenderInputError("An image or font used in this page could not be found.");
+      if (!types.test(object.contentType)) throw new RenderInputError("An image or font used in this page has an unsupported file type.");
+      const smaller = maxEdge && DOWNSCALABLE.test(object.contentType) ? await downscale(object.bytes, maxEdge) : null;
+      return smaller ?? { contentType: object.contentType, bytes: object.bytes, factor: 1 };
+    })();
+    if (maxEdge) {
+      downscaled.set(cacheKey, pending);
+      // Only downscaled photos stay cached; a photo that already fits is read again, a failure retried.
+      pending.then((inline) => { if (inline.factor === 1) downscaled.delete(cacheKey, pending); },
+        () => downscaled.delete(cacheKey, pending));
+    }
+    return pending;
+  };
 
   async function screenshot(html: string, width: number, height: number) {
     const key = createHash("sha256").update(html).digest("hex");
@@ -245,7 +283,8 @@ export function createPageRenderer({ storage, renderer }: { storage: Storage; re
       throw new RenderInputError("The saved design has invalid canvas data.");
     }
     canvas.background ||= WHITE_BACKGROUND;
-    const { fonts, css } = await prepareAssets(canvas, storage, downscaled, json.length);
+    const maxEdge = Math.max(MIN_INLINE_EDGE, outputWidth, outputHeight);
+    const { fonts, css } = await prepareAssets(canvas, storage, load, maxEdge, json.length);
     const html = renderHtml({ canvas, fonts, width, height, scale: multiplier }, css);
     if (new TextEncoder().encode(html).byteLength > MAX_INPUT_BYTES) {
       throw new RenderInputError("This page exceeds the render input limit.");

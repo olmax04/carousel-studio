@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from "preact/hooks";
-import { Check, Download, ImageOff, PenLine, TriangleAlert, Undo2 } from "lucide-preact";
+import { Check, ImageOff, PenLine, TriangleAlert, Undo2 } from "lucide-preact";
 import { api } from "../api";
 import type { Language } from "../lib/offer-form";
 import { exportLinks } from "../lib/carousel-export";
 import { carouselEdits, createSaveQueue, mergeSaved, type CarouselDraft } from "../lib/carousel-save";
 import { languageName } from "../lib/offer-labels";
 import { describeWarning, type AnyWarning } from "../lib/warnings";
+import { ZipDownloadButton } from "./zip-download-button";
 
 export interface Carousel {
   id: string;
@@ -173,12 +174,7 @@ export function CarouselCard({ carousel, navigate, onChange }: CarouselCardProps
           <PenLine size={14} />
           Открыть в редакторе
         </a>
-        {zipLink && (
-          <a class="btn btn-secondary no-underline" href={zipLink} download>
-            <Download size={14} />
-            Скачать ZIP
-          </a>
-        )}
+        {zipLink && <ZipDownloadButton href={zipLink} label="Скачать ZIP" />}
         {approved ? (
           <button class="btn btn-ghost" disabled={statusBusy} onClick={() => save("Возвращена в черновик", "draft")}>
             <Undo2 size={14} />
