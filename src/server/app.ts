@@ -6,7 +6,7 @@ import type { Storage } from "./storage/index.js";
 import { putUpload, getUpload, listImages, listFonts, storeFont, putElement, listElements } from "./uploads.js";
 import { collectFields, fillPages } from "./fields.js";
 import { bodyLimit } from "hono/body-limit";
-import { renderDesignRoute, renderSavedDesign } from "./render-design.js";
+import { createPageRenderer, renderDesignRoute, renderSavedDesign } from "./render-design.js";
 import { parseDataUrl, splitImage, SplitError, SPLIT_TYPES, type LayerImage } from "./layers.js";
 import { ElementError, generateSvgElement, generateTransparentIllustration } from "./elements.js";
 import { newPageCanvas } from "../shared/page-background.js";
@@ -138,7 +138,8 @@ export function createServerApp({ db, storage, renderer, config, generator }: Se
     return c.json({ ...row, pages: pages.map(p => ({...p, canvas_json: JSON.stringify(readCanvas(p.canvas_json))})) }, 200);
   });
 
-  app.openapi(renderDesignRoute, renderSavedDesign({ db, storage, renderer }));
+  const renderPage = createPageRenderer({ storage, renderer });
+  app.openapi(renderDesignRoute, renderSavedDesign({ db, renderPage }));
 
   // ── Create design ───────────────────────────────────────────────────
 
@@ -936,7 +937,7 @@ export function createServerApp({ db, storage, renderer, config, generator }: Se
     });
   });
 
-  mountCarouselRoutes(app, { db, storage, generator, model: config.carouselModel });
+  mountCarouselRoutes(app, { db, storage, generator, model: config.carouselModel, renderPage });
 
   mountDiscovery(app, { title: "OpenDesign API", version: "1.0.0" });
   return app;

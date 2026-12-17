@@ -86,6 +86,12 @@ Edit the slides through the carousel's `design_id` like any design; edit the cap
 `PUT /api/carousels/{id}` (`{"status": "approved"}`). It needs `ANTHROPIC_API_KEY` in the server's environment
 (503 without it), at least one and at most 20 photos.
 
+An approved carousel downloads ready to post with `GET /api/carousels/{id}/export`: a ZIP of `slide-01.jpg` …
+in slide order (1080×1350 sRGB JPEG, quality 95, 4:4:4, each under Instagram's 8 MB), `caption.txt` (caption,
+a blank line, hashtags) and `alt-texts.txt` (one `NN: text` line per slide). `GET /api/offers/{id}/export`
+puts the newest carousel of each language, if it is approved, in folders `sk/`, `ru/`, `pl/`, `en/`. A draft
+or nothing approved answers 409, an unavailable renderer 503.
+
 ### Themes
 A theme is a design marked as a template whose pages are titled `cover`, `gallery` and `cta` (case does not
 matter; only `cover` is required). A carousel is the cover, then the theme's other pages unchanged, one gallery

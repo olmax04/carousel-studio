@@ -1,5 +1,4 @@
 // Download links for approved carousels: one ZIP per carousel, one for the whole offer.
-// Red-phase stub: signatures only. The links are still to be written.
 
 export interface ExportableCarousel {
   id: string;
@@ -15,6 +14,10 @@ export interface ExportLinks {
 }
 
 export function exportLinks(carousels: ExportableCarousel[]): ExportLinks {
-  void carousels;
-  throw new Error("exportLinks is not implemented yet.");
+  const approved = carousels.find((carousel) => carousel.status === "approved");
+  return {
+    offer: approved ? `/api/offers/${encodeURIComponent(approved.offer_id)}/export` : null,
+    carousels: Object.fromEntries(carousels.map((carousel) =>
+      [carousel.id, carousel.status === "approved" ? `/api/carousels/${encodeURIComponent(carousel.id)}/export` : null])),
+  };
 }

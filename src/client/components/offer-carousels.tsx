@@ -1,6 +1,7 @@
 import { useEffect, useState } from "preact/hooks";
-import { KeyRound, LoaderCircle, RefreshCw, Sparkles } from "lucide-preact";
+import { Download, KeyRound, LoaderCircle, RefreshCw, Sparkles } from "lucide-preact";
 import { api, ApiError } from "../api";
+import { exportLinks } from "../lib/carousel-export";
 import { generateButton } from "../lib/generate-button";
 import { pollGeneration, type Generation } from "../lib/generation-poll";
 import { CarouselCard, type Carousel } from "./carousel-card";
@@ -103,15 +104,26 @@ export function OfferCarousels({
 
   const replace = (updated: Carousel) => setCarousels((list) => list.map((c) => (c.id === updated.id ? updated : c)));
   const [latest, ...older] = byGeneration(carousels);
+  // The offer ZIP holds each language's newest carousel when that one is approved.
+  const newest = carousels.filter((carousel, i) => carousels.findIndex((other) => other.language === carousel.language) === i);
+  const offerZip = exportLinks(newest).offer;
 
   return (
     <section class="flex flex-col gap-4 min-w-0" aria-labelledby="carousels-title">
       <div class="flex items-center justify-between gap-3">
         <h2 id="carousels-title" class="text-heading-2 text-foreground m-0">Карусели</h2>
-        <button class={`btn ${offerId ? "btn-primary" : "btn-secondary"}`} onClick={generate} disabled={button.disabled}>
-          {button.busy ? <LoaderCircle size={16} class="motion-safe:animate-spin" /> : <Sparkles size={16} />}
-          {carousels.length > 0 ? "Сгенерировать заново" : "Сгенерировать"}
-        </button>
+        <div class="flex flex-wrap items-center justify-end gap-2">
+          {offerZip && (
+            <a class="btn btn-secondary no-underline" href={offerZip} download>
+              <Download size={16} />
+              Скачать все утверждённые
+            </a>
+          )}
+          <button class={`btn ${offerId ? "btn-primary" : "btn-secondary"}`} onClick={generate} disabled={button.disabled}>
+            {button.busy ? <LoaderCircle size={16} class="motion-safe:animate-spin" /> : <Sparkles size={16} />}
+            {carousels.length > 0 ? "Сгенерировать заново" : "Сгенерировать"}
+          </button>
+        </div>
       </div>
       {button.hint && <p class="text-fine text-muted text-right m-0 -mt-2">{button.hint}</p>}
 
