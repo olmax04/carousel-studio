@@ -1,3 +1,5 @@
+// First: the editor modules below must load as if inside an embedding host frame.
+import {hostMessages} from "./test-support/host-frame";
 import assert from "node:assert/strict";
 import test from "node:test";
 import {h, render} from "preact";
@@ -5,11 +7,12 @@ import {act} from "preact/test-utils";
 import {useCollaborativePages} from "./hooks/use-collaborative-pages";
 import type {Page} from "./types";
 
+const canvas = (left: number) => JSON.stringify({objects: [{type: "Rect", layerId: "box", left}]});
+const page = (id: string, x: number): Page => ({
+  id, design_id: "design", title: id, sort_order: 0, created_at: "", canvas_json: canvas(x),
+});
+
 test("unresolved pages wait for a choice while other pages can save or report a genuine failure", async t => {
-  const canvas = (left: number) => JSON.stringify({objects: [{type: "Rect", layerId: "box", left}]});
-  const page = (id: string, x: number): Page => ({
-    id, design_id: "design", title: id, sort_order: 0, created_at: "", canvas_json: canvas(x),
-  });
   const local = new Map<string, string>();
   let editor: ReturnType<typeof useCollaborativePages>;
   function Probe() {
@@ -37,4 +40,25 @@ test("unresolved pages wait for a choice while other pages can save or report a 
   act(() => { editor.receive(page("first", 20), "theirs"); });
   assert.equal(editor!.conflict?.page.id, "second");
   assert.equal(editor!.conflict?.removed, true);
+});
+
+test("a successful save completes without notifying an embedding host", async t => {
+  const local = new Map<string, string>();
+  let editor: ReturnType<typeof useCollaborativePages>;
+  function Probe() {
+    editor = useCollaborativePages(id => local.get(id)!, () => false);
+    return null;
+  }
+  Object.defineProperty(globalThis, "document", {value: {}, configurable: true});
+  const root = {childNodes: []} as unknown as HTMLElement;
+  act(() => render(h(Probe, {}), root));
+  t.after(() => { render(null, root); Reflect.deleteProperty(globalThis, "document"); });
+  const base = page("solo", 0);
+  editor!.ready(base, base.canvas_json, base.canvas_json);
+  local.set("solo", canvas(10));
+  const saved = {...base, canvas_json: canvas(10)};
+  const writes = t.mock.method(globalThis, "fetch", async () => Response.json(saved));
+  assert.deepEqual(await editor!.save(base), saved);
+  assert.equal(writes.mock.callCount(), 1);
+  assert.deepEqual(hostMessages, []);
 });

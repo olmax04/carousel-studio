@@ -4,7 +4,7 @@ import globals from "globals";
 import tseslint from "typescript-eslint";
 
 export default defineConfig(
-  { ignores: ["dist/", ".test-build/", ".wrangler/", "node_modules/", "src/server/render-bundle.generated.ts"] },
+  { ignores: ["dist/", ".test-build/", "dist-server/", "node_modules/", "src/server/render-bundle.generated.ts"] },
   js.configs.recommended,
   tseslint.configs.recommended,
   {

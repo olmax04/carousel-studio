@@ -1,0 +1,45 @@
+// Server settings from the environment (.env in dev). See .env.example.
+
+type Env = Record<string, string | undefined>;
+
+export type StorageConfig =
+  | { driver: "local"; dir: string }
+  | { driver: "r2"; accountId: string; accessKeyId: string; secretAccessKey: string; bucket: string };
+
+export interface Config {
+  host: string;
+  port: number;
+  databasePath: string;
+  storage: StorageConfig;
+  openrouterApiKey?: string;
+}
+
+const R2_KEYS = ["R2_ACCOUNT_ID", "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY", "R2_BUCKET"] as const;
+
+function storageConfig(env: Env): StorageConfig {
+  const driver = env.STORAGE_DRIVER || "local";
+  if (driver === "local") return { driver, dir: env.UPLOADS_DIR || "./uploads" };
+  if (driver !== "r2") throw new Error(`STORAGE_DRIVER must be "local" or "r2", got ${JSON.stringify(driver)}.`);
+  const missing = R2_KEYS.filter((name) => !env[name]);
+  if (missing.length) throw new Error(`STORAGE_DRIVER=r2 needs ${missing.join(", ")}.`);
+  return {
+    driver,
+    accountId: env.R2_ACCOUNT_ID!,
+    accessKeyId: env.R2_ACCESS_KEY_ID!,
+    secretAccessKey: env.R2_SECRET_ACCESS_KEY!,
+    bucket: env.R2_BUCKET!,
+  };
+}
+
+export async function loadConfig(env: Env): Promise<Config> {
+  const port = Number(env.PORT || 8787);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error(`PORT must be a TCP port, got ${JSON.stringify(env.PORT)}.`);
+  return {
+    // No sign-in yet: listen on loopback only unless HOST says otherwise.
+    host: env.HOST || "127.0.0.1",
+    port,
+    databasePath: env.DATABASE_PATH || "./data.db",
+    storage: storageConfig(env),
+    openrouterApiKey: env.OPENROUTER_API_KEY || undefined,
+  };
+}

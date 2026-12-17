@@ -10,9 +10,3 @@ allowBuilds:
   canvas: false
   esbuild: true
   sharp: false
-  workerd: true
-minimumReleaseAgeExclude:
-  # First-party Clawnify package — exempt from the new-release age gate so app
-  # builds pick up fresh versions promptly.
-  - '@clawnify/routes'
-  - '@clawnify/app'
