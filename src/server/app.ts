@@ -11,6 +11,8 @@ import { parseDataUrl, splitImage, SplitError, SPLIT_TYPES, type LayerImage } fr
 import { ElementError, generateSvgElement, generateTransparentIllustration } from "./elements.js";
 import { newPageCanvas } from "../shared/page-background.js";
 import { mergeCanvas, readCanvas } from "../shared/canvas-merge.js";
+import type { CarouselGenerator } from "./carousel/generator.js";
+import { mountCarouselRoutes } from "./carousel/routes.js";
 
 const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]"]);
 const isLoopback = (hostname: string | null) => hostname !== null && LOOPBACK.has(hostname);
@@ -27,12 +29,14 @@ export interface ServerDeps {
   db: Database;
   storage: Storage;
   renderer: Renderer;
-  config: { openrouterApiKey?: string };
+  config: { openrouterApiKey?: string; carouselModel?: string };
+  /** Writes carousel plans; absent when ANTHROPIC_API_KEY is not set. */
+  generator?: CarouselGenerator;
 }
 
 // Every route, wired to the dependencies it is handed: main.ts passes the real
 // SQLite file, storage driver and browser; tests pass in-memory stand-ins.
-export function createServerApp({ db, storage, renderer, config }: ServerDeps) {
+export function createServerApp({ db, storage, renderer, config, generator }: ServerDeps) {
   const app = new OpenAPIHono();
   const { query, get, run } = db;
 
@@ -924,6 +928,8 @@ export function createServerApp({ db, storage, renderer, config }: ServerDeps) {
       },
     });
   });
+
+  mountCarouselRoutes(app, { db, storage, generator, model: config.carouselModel });
 
   mountDiscovery(app, { title: "OpenDesign API", version: "1.0.0" });
   return app;

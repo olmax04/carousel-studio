@@ -1,6 +1,19 @@
 import { build } from "esbuild";
 import { createHash } from "node:crypto";
-import { writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
+import { dirname } from "node:path";
+import { FONTSOURCE_WEIGHT_CSS, keepFontSubsets } from "./font-subsets.mjs";
+
+const fontSubsets = {
+  name: "font-subsets",
+  setup(build) {
+    build.onLoad({ filter: FONTSOURCE_WEIGHT_CSS }, async ({ path }) => ({
+      contents: keepFontSubsets(await readFile(path, "utf8")),
+      loader: "css",
+      resolveDir: dirname(path),
+    }));
+  },
+};
 
 const { outputFiles } = await build({
   entryPoints: ["src/client/render-page.ts"],
@@ -10,6 +23,7 @@ const { outputFiles } = await build({
   write: false,
   external: ["jspdf"],
   loader: { ".woff": "dataurl", ".woff2": "dataurl" },
+  plugins: [fontSubsets],
 });
 const script = outputFiles.find((file) => file.path.endsWith(".js")).text.replace(/<\/script/gi, "<\\/script");
 const scriptHash = createHash("sha256").update(script).digest("base64");

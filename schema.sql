@@ -49,6 +49,74 @@ CREATE TABLE IF NOT EXISTS brand_kits (
   updated_at TEXT DEFAULT (datetime('now'))
 );
 
+-- Carousel pipeline: an offer (one property) → a generation (one Claude run) →
+-- one carousel per language, each a design of its own.
+CREATE TABLE IF NOT EXISTS offers (
+  id TEXT PRIMARY KEY DEFAULT (lower(hex(randomblob(4)) || '-' || hex(randomblob(2)) || '-4' || substr(hex(randomblob(2)),2) || '-' || substr('89ab',abs(random()) % 4 + 1, 1) || substr(hex(randomblob(2)),2) || '-' || hex(randomblob(6)))),
+  kind TEXT NOT NULL DEFAULT 'sale',
+  title TEXT NOT NULL,
+  location TEXT NOT NULL DEFAULT '',
+  price REAL,
+  currency TEXT NOT NULL DEFAULT 'EUR',
+  area_m2 REAL,
+  rooms INTEGER,
+  floor TEXT,
+  -- JSON arrays, like brand_kits. photos: /api/uploads/<key> URLs in the user's order;
+  -- languages: a subset of sk, ru, pl, en.
+  features TEXT NOT NULL DEFAULT '[]',
+  description TEXT NOT NULL DEFAULT '',
+  cta TEXT NOT NULL DEFAULT '',
+  contact TEXT NOT NULL DEFAULT '',
+  photos TEXT NOT NULL DEFAULT '[]',
+  languages TEXT NOT NULL DEFAULT '[]',
+  -- A template design used as the theme; checked when written and when generating.
+  theme_design_id TEXT NOT NULL,
+  brand_kit_id TEXT,
+  created_at TEXT DEFAULT (datetime('now')),
+  updated_at TEXT DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS generations (
+  id TEXT PRIMARY KEY DEFAULT (lower(hex(randomblob(4)) || '-' || hex(randomblob(2)) || '-4' || substr(hex(randomblob(2)),2) || '-' || substr('89ab',abs(random()) % 4 + 1, 1) || substr(hex(randomblob(2)),2) || '-' || hex(randomblob(6)))),
+  offer_id TEXT NOT NULL,
+  -- queued | running | done | failed
+  status TEXT NOT NULL DEFAULT 'queued',
+  error TEXT,
+  -- The validated plan (photo choice and texts), JSON.
+  plan TEXT,
+  model TEXT,
+  created_at TEXT DEFAULT (datetime('now')),
+  finished_at TEXT,
+  FOREIGN KEY (offer_id) REFERENCES offers(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_generations_offer ON generations(offer_id);
+
+CREATE TABLE IF NOT EXISTS carousels (
+  id TEXT PRIMARY KEY DEFAULT (lower(hex(randomblob(4)) || '-' || hex(randomblob(2)) || '-4' || substr(hex(randomblob(2)),2) || '-' || substr('89ab',abs(random()) % 4 + 1, 1) || substr(hex(randomblob(2)),2) || '-' || hex(randomblob(6)))),
+  offer_id TEXT NOT NULL,
+  generation_id TEXT NOT NULL,
+  language TEXT NOT NULL,
+  -- Deleting the offer keeps the design; deleting the design drops the carousel.
+  design_id TEXT NOT NULL,
+  caption TEXT NOT NULL DEFAULT '',
+  -- JSON arrays
+  hashtags TEXT NOT NULL DEFAULT '[]',
+  alt_texts TEXT NOT NULL DEFAULT '[]',
+  warnings TEXT NOT NULL DEFAULT '[]',
+  -- draft | approved
+  status TEXT NOT NULL DEFAULT 'draft',
+  approved_at TEXT,
+  created_at TEXT DEFAULT (datetime('now')),
+  FOREIGN KEY (offer_id) REFERENCES offers(id) ON DELETE CASCADE,
+  FOREIGN KEY (generation_id) REFERENCES generations(id) ON DELETE CASCADE,
+  FOREIGN KEY (design_id) REFERENCES designs(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_carousels_offer ON carousels(offer_id);
+CREATE INDEX IF NOT EXISTS idx_carousels_generation ON carousels(generation_id);
+CREATE INDEX IF NOT EXISTS idx_carousels_design ON carousels(design_id);
+
 -- Starter templates are NOT seeded here: the server applies this file on every
 -- start, so the rows live in src/server/seed-templates.ts and are inserted by
 -- seedTemplates() at startup, once, while the table is empty.

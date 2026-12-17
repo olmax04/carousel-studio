@@ -1,43 +1,45 @@
-// Canvas fonts, bundled with the app (latin subset) so designs render the same
-// wherever the app runs, with no request to a third-party font CDN.
-import "@fontsource/inter/latin-400.css";
-import "@fontsource/inter/latin-500.css";
-import "@fontsource/inter/latin-600.css";
-import "@fontsource/inter/latin-700.css";
-import "@fontsource/inter/latin-800.css";
-import "@fontsource/inter/latin-900.css";
-import "@fontsource/playfair-display/latin-400.css";
-import "@fontsource/playfair-display/latin-500.css";
-import "@fontsource/playfair-display/latin-600.css";
-import "@fontsource/playfair-display/latin-700.css";
-import "@fontsource/playfair-display/latin-800.css";
-import "@fontsource/playfair-display/latin-900.css";
-import "@fontsource/montserrat/latin-400.css";
-import "@fontsource/montserrat/latin-500.css";
-import "@fontsource/montserrat/latin-600.css";
-import "@fontsource/montserrat/latin-700.css";
-import "@fontsource/montserrat/latin-800.css";
-import "@fontsource/montserrat/latin-900.css";
-import "@fontsource/poppins/latin-400.css";
-import "@fontsource/poppins/latin-500.css";
-import "@fontsource/poppins/latin-600.css";
-import "@fontsource/poppins/latin-700.css";
-import "@fontsource/roboto/latin-400.css";
-import "@fontsource/roboto/latin-500.css";
-import "@fontsource/roboto/latin-700.css";
-import "@fontsource/open-sans/latin-400.css";
-import "@fontsource/open-sans/latin-600.css";
-import "@fontsource/open-sans/latin-700.css";
-import "@fontsource/lora/latin-400.css";
-import "@fontsource/lora/latin-700.css";
-import "@fontsource/raleway/latin-400.css";
-import "@fontsource/raleway/latin-500.css";
-import "@fontsource/raleway/latin-600.css";
-import "@fontsource/source-sans-pro/latin-400.css";
-import "@fontsource/source-sans-pro/latin-600.css";
-import "@fontsource/source-sans-pro/latin-700.css";
-import "@fontsource/merriweather/latin-400.css";
-import "@fontsource/merriweather/latin-700.css";
+// Canvas fonts, bundled with the app so designs render the same
+// wherever the app runs, with no request to a third-party font CDN. Each weight
+// stylesheet declares every subset with its unicode-range; the build keeps only
+// latin, latin-ext and cyrillic (scripts/font-subsets.mjs).
+import "@fontsource/inter/400.css";
+import "@fontsource/inter/500.css";
+import "@fontsource/inter/600.css";
+import "@fontsource/inter/700.css";
+import "@fontsource/inter/800.css";
+import "@fontsource/inter/900.css";
+import "@fontsource/playfair-display/400.css";
+import "@fontsource/playfair-display/500.css";
+import "@fontsource/playfair-display/600.css";
+import "@fontsource/playfair-display/700.css";
+import "@fontsource/playfair-display/800.css";
+import "@fontsource/playfair-display/900.css";
+import "@fontsource/montserrat/400.css";
+import "@fontsource/montserrat/500.css";
+import "@fontsource/montserrat/600.css";
+import "@fontsource/montserrat/700.css";
+import "@fontsource/montserrat/800.css";
+import "@fontsource/montserrat/900.css";
+import "@fontsource/poppins/400.css";
+import "@fontsource/poppins/500.css";
+import "@fontsource/poppins/600.css";
+import "@fontsource/poppins/700.css";
+import "@fontsource/roboto/400.css";
+import "@fontsource/roboto/500.css";
+import "@fontsource/roboto/700.css";
+import "@fontsource/open-sans/400.css";
+import "@fontsource/open-sans/600.css";
+import "@fontsource/open-sans/700.css";
+import "@fontsource/lora/400.css";
+import "@fontsource/lora/700.css";
+import "@fontsource/raleway/400.css";
+import "@fontsource/raleway/500.css";
+import "@fontsource/raleway/600.css";
+import "@fontsource/source-sans-pro/400.css";
+import "@fontsource/source-sans-pro/600.css";
+import "@fontsource/source-sans-pro/700.css";
+import "@fontsource/merriweather/400.css";
+import "@fontsource/merriweather/700.css";
 import { useEffect, useState } from "preact/hooks";
 import { api } from "./api";
 import type { CustomFont } from "./types";
@@ -59,12 +61,16 @@ const FAMILIES: Record<string, number[]> = {
 /** The bundled canvas fonts. Imported fonts are offered alongside these. */
 export const FONT_FAMILIES = Object.keys(FAMILIES);
 
+// One letter from each bundled subset (latin, latin-ext, cyrillic): a face only
+// loads when the text asked for falls in its unicode-range.
+const SUBSET_SAMPLE = "AľłЖ";
+
 /** Start loading every canvas font. The canvas draws text with whatever is loaded. */
 export async function loadFonts(): Promise<void> {
   const pending: Promise<FontFace[]>[] = [];
   for (const [family, weights] of Object.entries(FAMILIES)) {
     for (const weight of weights) {
-      pending.push(document.fonts.load(`${weight} 16px "${family}"`));
+      pending.push(document.fonts.load(`${weight} 16px "${family}"`, SUBSET_SAMPLE));
     }
   }
   await Promise.all(pending);
