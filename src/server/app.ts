@@ -12,6 +12,17 @@ import { ElementError, generateSvgElement, generateTransparentIllustration } fro
 import { newPageCanvas } from "../shared/page-background.js";
 import { mergeCanvas, readCanvas } from "../shared/canvas-merge.js";
 
+const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]"]);
+const isLoopback = (hostname: string | null) => hostname !== null && LOOPBACK.has(hostname);
+
+function originHost(origin: string) {
+  try {
+    return new URL(origin).hostname;
+  } catch {
+    return null; // "null" from sandboxed frames and file: pages
+  }
+}
+
 export interface ServerDeps {
   db: Database;
   storage: Storage;
@@ -24,6 +35,18 @@ export interface ServerDeps {
 export function createServerApp({ db, storage, renderer, config }: ServerDeps) {
   const app = new OpenAPIHono();
   const { query, get, run } = db;
+
+  // No sign-in yet, so only the local machine may talk to the API. The Host
+  // check stops DNS rebinding; the Origin check stops cross-site form posts.
+  // Ports are not compared: the Vite dev proxy forwards localhost:5173.
+  app.use("*", async (c, next) => {
+    if (!isLoopback(new URL(c.req.url).hostname)) return c.json({ error: "This server only answers requests for localhost." }, 403);
+    const origin = c.req.header("Origin");
+    if (origin !== undefined && !["GET", "HEAD", "OPTIONS"].includes(c.req.method) && !isLoopback(originHost(origin))) {
+      return c.json({ error: "Cross-site requests are not allowed." }, 403);
+    }
+    await next();
+  });
 
   // ── Schemas ──────────────────────────────────────────────────────────
 
@@ -697,7 +720,10 @@ export function createServerApp({ db, storage, renderer, config }: ServerDeps) {
 
   app.get("/api/uploads", async (c) => c.json(await listImages(storage, c.req.query("cursor"))));
 
-  app.post("/api/uploads", async (c) => {
+  app.post("/api/uploads", bodyLimit({
+    maxSize: 25 * 1024 * 1024,
+    onError: (c) => c.json({ error: "Uploads must be at most 25 MB." }, 413),
+  }), async (c) => {
     const body = await c.req.parseBody();
     const file = body["file"];
     if (!file || typeof file === "string") {

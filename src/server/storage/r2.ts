@@ -16,13 +16,23 @@ export function createR2Client({ accountId, accessKeyId, secretAccessKey }: { ac
     region: "auto",
     endpoint: `https://${accountId}.r2.cloudflarestorage.com`,
     credentials: { accessKeyId, secretAccessKey },
+    // R2 rejects or ignores the SDK's default CRC checksums on some operations.
+    requestChecksumCalculation: "WHEN_REQUIRED",
+    responseChecksumValidation: "WHEN_REQUIRED",
   });
 }
 
 const encode = (metadata: Metadata) =>
   Object.fromEntries(Object.entries(metadata).map(([name, value]) => [name, encodeURIComponent(value)]));
+function decodeValue(value: string) {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value; // Not written by this app: keep it as stored.
+  }
+}
 const decode = (metadata: Metadata = {}) =>
-  Object.fromEntries(Object.entries(metadata).map(([name, value]) => [name, decodeURIComponent(value)]));
+  Object.fromEntries(Object.entries(metadata).map(([name, value]) => [name, decodeValue(value)]));
 
 const notFound = (error: unknown) => (error as { $metadata?: { httpStatusCode?: number } }).$metadata?.httpStatusCode === 404;
 

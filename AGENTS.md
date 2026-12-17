@@ -31,7 +31,7 @@ CI (`.github/workflows/ci.yml`, статус `CI`) на каждый push и PR:
 - БД — `node:sqlite` (`src/server/db.ts`): `schema.sql` из корня репозитория применяется при каждом старте (все `IF NOT EXISTS`), `PRAGMA foreign_keys = ON`, WAL для файла. API: `query/get/run`, `get` на промахе — `undefined`. Сервер запускается из корня репозитория.
 - Хранилище загрузок — интерфейс `Storage` (`src/server/storage/`), драйвер по `STORAGE_DRIVER`: `local` (папка `UPLOADS_DIR`, метаданные в `@meta/<key>.json`) или `r2` (Cloudflare R2 через `@aws-sdk/client-s3`, метаданные в user metadata, percent-encoded). Листинг — по возрастанию ключа.
 - Рендер PNG — интерфейс `Renderer` (`src/server/render/`), реализация на Playwright: один общий Chromium, новый контекст на рендер. Нет Chromium — `RendererUnavailableError`, маршрут отвечает 503. Готовые PNG кешируются в памяти (LRU, 50 записей по sha256 HTML).
-- Входа нет. Сервер слушает только `127.0.0.1` (`HOST`). Только локально: публичный домен и открытие в сеть запрещены, пока не появится вход.
+- Входа нет. Сервер слушает только `127.0.0.1` (`HOST`); первый middleware в `createServerApp` отвечает 403 на чужой Host (DNS rebinding) и на запись (не GET/HEAD/OPTIONS) с не-loopback Origin (CSRF). Только локально: публичный домен и открытие в сеть запрещены, пока не появится вход.
 
 ## Деплой
 

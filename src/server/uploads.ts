@@ -1,16 +1,16 @@
 // Image and font uploads live in the app's Storage (local disk or R2), handed
 // in by the caller.
 
-import type { Storage } from "./storage/index.js";
+import { isStorageKey, type Storage } from "./storage/index.js";
 
 function sanitize(filename: string): string {
   return filename.replace(/[^a-zA-Z0-9._-]/g, "");
 }
 
 // A request path can sanitize down to a name that is not a file key.
-function uploadKey(filename: string): string | null {
+export function uploadKey(filename: string): string | null {
   const safe = sanitize(filename);
-  return safe && safe !== "." && safe !== ".." ? safe : null;
+  return isStorageKey(safe) ? safe : null;
 }
 
 export async function putUpload(storage: Storage, filename: string, data: ArrayBuffer | Uint8Array, contentType: string, name: string): Promise<string> {

@@ -12,7 +12,17 @@ const toOpenApiPath = (path: string) => path.replace(/:([A-Za-z0-9_]+)/g, "{$1}"
 type App = OpenAPIHono<any>;
 
 function buildDoc(app: App, info: Info) {
-  return app.getOpenAPI31Document({ openapi: "3.1.0", info });
+  try {
+    return app.getOpenAPI31Document({ openapi: "3.1.0", info });
+  } catch {
+    // A schema the generator cannot express must not take the doc down: list
+    // every /api route without schemas instead.
+    const paths: Record<string, Record<string, { responses: { "200": { description: string } } }>> = {};
+    for (const route of apiRoutes(app)) {
+      (paths[toOpenApiPath(route.path)] ??= {})[route.method.toLowerCase()] = { responses: { "200": { description: "OK" } } };
+    }
+    return { openapi: "3.1.0", info, paths };
+  }
 }
 
 function apiRoutes(app: App) {

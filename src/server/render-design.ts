@@ -5,7 +5,7 @@ import type { Database } from "./db.js";
 import { RendererUnavailableError, type Renderer } from "./render/index.js";
 import { fontCss, script, scriptHash } from "./render-bundle.generated.js";
 import type { Storage } from "./storage/index.js";
-import { listFonts } from "./uploads.js";
+import { listFonts, uploadKey } from "./uploads.js";
 import type { Context } from "hono";
 
 const MAX_INPUT_BYTES = 8 * 1024 * 1024;
@@ -73,7 +73,8 @@ async function prepareAssets(canvas: Record<string, unknown>, storage: Storage, 
     if (!match) throw new RenderInputError("Import linked images into this workspace before rendering.");
     const cached = assets.get(url);
     if (cached) return cached;
-    const object = await storage.get(match[1]);
+    const key = uploadKey(match[1]);
+    const object = key && await storage.get(key);
     if (!object) throw new RenderInputError("An image or font used in this page could not be found.");
     const type = object.contentType;
     if (!types.test(type)) throw new RenderInputError("An image or font used in this page has an unsupported file type.");

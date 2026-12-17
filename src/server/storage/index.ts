@@ -25,3 +25,11 @@ export interface Storage {
 }
 
 export const DEFAULT_LIST_LIMIT = 1000;
+
+// A key names one file: no folders, no "." or "..", and no Windows device
+// name (CON, NUL, COM1 …, with or without an extension), which Windows opens
+// as a device instead of a file.
+export function isStorageKey(key: string) {
+  return Boolean(key) && key !== "." && key !== ".." && !/[/\\]/.test(key) &&
+    !/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$/i.test(key);
+}

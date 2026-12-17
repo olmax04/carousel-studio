@@ -1,6 +1,6 @@
 import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { DEFAULT_LIST_LIMIT, type Metadata, type Storage } from "./index.js";
+import { DEFAULT_LIST_LIMIT, isStorageKey, type Metadata, type Storage } from "./index.js";
 
 // Files sit in the uploads folder under their own key. Content type and
 // metadata go to a JSON sidecar in "@meta", a name no sanitized upload key
@@ -10,7 +10,7 @@ const META = "@meta";
 interface Sidecar { contentType: string; metadata: Metadata }
 
 function checkKey(key: string) {
-  if (!key || key === "." || key === ".." || key === META || /[/\\]/.test(key)) {
+  if (!isStorageKey(key) || key === META) {
     throw new TypeError(`Invalid storage key ${JSON.stringify(key)}`);
   }
 }
