@@ -3,10 +3,17 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "packageManager": "pnpm@10.28.2",
   "scripts": {
     "dev": "node scripts/build-render.mjs && wrangler d1 execute open-design-db --local --file=schema.sql && concurrently -n ui,api -c cyan,green \"vite\" \"wrangler dev --port 8787\"",
+    "build": "node scripts/build-render.mjs && vite build",
+    "typecheck": "node scripts/build-render.mjs && tsc --noEmit",
+    "lint": "eslint src scripts",
     "test": "esbuild src/shared/*.test.ts src/server/fields.test.ts src/server/uploads.test.ts src/server/elements.test.ts src/client/*.test.ts --bundle --platform=node --format=esm --outdir=.test-build --out-extension:.js=.mjs --loader:.css=empty --log-level=warning && node --test .test-build/shared/*.test.mjs .test-build/server/fields.test.mjs .test-build/server/uploads.test.mjs .test-build/server/elements.test.mjs .test-build/client/*.test.mjs",
-    "build": "node scripts/build-render.mjs && vite build"
+    "prepare": "husky"
   },
   "dependencies": {
     "@clawnify/app": "^0.4.13",
@@ -34,11 +41,20 @@
     "zod": "^3.24.0"
   },
   "devDependencies": {
+    "@cloudflare/workers-types": "^4.20260702.1",
+    "@commitlint/cli": "^21.3.0",
+    "@commitlint/config-conventional": "^21.3.0",
+    "@eslint/js": "^10.0.1",
     "@preact/preset-vite": "^2.9.0",
     "@types/node": "^26.4.1",
     "concurrently": "^9.0.0",
     "esbuild": "^0.28.2",
+    "eslint": "^10.17.0",
+    "globals": "^17.15.0",
+    "husky": "^9.1.7",
+    "lint-staged": "^17.7.0",
     "typescript": "^5.7.0",
+    "typescript-eslint": "^8.76.0",
     "vite": "^6.0.0",
     "wrangler": "^4.0.0"
   },
@@ -51,5 +67,8 @@
       "react": "npm:@preact/compat@^10.25.0",
       "react-dom": "npm:@preact/compat@^10.25.0"
     }
+  },
+  "lint-staged": {
+    "*.{ts,tsx,js,mjs}": "eslint"
   }
 }

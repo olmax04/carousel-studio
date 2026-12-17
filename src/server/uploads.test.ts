@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { initUploads, listElements, listImages, putElement, putUpload } from "./uploads";
+import type { R2Bucket } from "@cloudflare/workers-types/latest";
 
 test("the image library retains names and lists older uploads alongside new ones, across pages", async () => {
   const legacy = { key: "1700000000000_legacy.png" };

@@ -5,6 +5,7 @@ import { get } from "./db.js";
 import { fontCss, script, scriptHash } from "./render-bundle.generated.js";
 import { listFonts } from "./uploads.js";
 import type { Context } from "hono";
+import type { D1Database, R2Bucket } from "@cloudflare/workers-types/latest";
 
 export type RenderEnv = {
   Bindings: {
