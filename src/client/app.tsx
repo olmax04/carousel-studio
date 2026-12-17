@@ -5,12 +5,14 @@ import { useBrandKits } from "./hooks/use-brand-kits";
 import { useRouter } from "./hooks/use-router";
 import { Editor } from "./components/editor";
 import { Home } from "./components/home";
+import { OffersList } from "./components/offers-list";
+import { OfferPage } from "./components/offer-page";
 import { useFonts } from "./fonts";
 import { DragPreviews } from "./lib/drag-previews";
 import { useEffect, useMemo, useRef } from "preact/hooks";
 
 export function App() {
-  const { navigate, designId } = useRouter();
+  const { navigate, route, designId } = useRouter();
   const saveSchedulerRef = useRef<(immediate?: boolean) => void>(() => {});
   const dragPreviews = useMemo(() => new DragPreviews(() => {}), [designId]);
   useEffect(() => () => dragPreviews.dispose(), [dragPreviews]);
@@ -23,6 +25,12 @@ export function App() {
     const interval = setInterval(() => {if (!document.hidden) designState.refresh();}, 60000);
     return () => clearInterval(interval);
   }, [openDocument, designState.refresh]);
+  // Coming back to the gallery: designs may have been added meanwhile (carousels are designs).
+  const shownRoute = useRef(route.name);
+  useEffect(() => {
+    if (route.name === "home" && shownRoute.current !== "home") void designState.reloadDesigns();
+    shownRoute.current = route.name;
+  }, [route.name]);
   const brandState = useBrandKits();
   const fontState = useFonts();
 
@@ -58,6 +66,12 @@ export function App() {
       <p>{fontState.fontsError}</p>
       <button class="btn btn-secondary" onClick={() => window.location.reload()}>Reload</button>
     </div>;
+  }
+
+  if (route.name === "offers") return <OffersList navigate={navigate} />;
+  if (route.name === "offer-new" || route.name === "offer") {
+    const offerId = route.name === "offer" ? route.id : null;
+    return <OfferPage key={offerId ?? "new"} offerId={offerId} navigate={navigate} />;
   }
 
   // Fabric measures text during construction. Load fonts before mounting any canvas.

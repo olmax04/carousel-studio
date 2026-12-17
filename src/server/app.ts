@@ -37,7 +37,14 @@ export interface ServerDeps {
 // Every route, wired to the dependencies it is handed: main.ts passes the real
 // SQLite file, storage driver and browser; tests pass in-memory stand-ins.
 export function createServerApp({ db, storage, renderer, config, generator }: ServerDeps) {
-  const app = new OpenAPIHono();
+  // A body that fails its schema answers 400 { error: "<field path>: <message>" }, like every other error.
+  const app = new OpenAPIHono({
+    defaultHook: (result, c) => {
+      if (result.success) return;
+      const issue = result.error.issues[0];
+      return c.json({ error: issue.path.length ? `${issue.path.join(".")}: ${issue.message}` : issue.message }, 400);
+    },
+  });
   const { query, get, run } = db;
 
   // No sign-in yet, so only the local machine may talk to the API. The Host

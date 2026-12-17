@@ -40,23 +40,23 @@ export function useDesigns(
     activePageIdRef.current = activePageId;
   }, [activePageId]);
 
-  // Load designs + templates on mount
-  useEffect(() => {
-    (async () => {
-      try {
-        const [d, t] = await Promise.all([
-          api<Design[]>("GET", "/api/designs"),
-          api<Template[]>("GET", "/api/templates"),
-        ]);
-        setDesigns(d);
-        setTemplates(t);
-      } catch (e) {
-        console.error("Failed to load data:", e);
-      } finally {
-        setLoading(false);
-      }
-    })();
+  // Designs + templates: on mount, and again when the gallery is shown after
+  // designs were made elsewhere (carousel generation).
+  const reloadDesigns = useCallback(async () => {
+    try {
+      const [d, t] = await Promise.all([
+        api<Design[]>("GET", "/api/designs"),
+        api<Template[]>("GET", "/api/templates"),
+      ]);
+      setDesigns(d);
+      setTemplates(t);
+    } catch (e) {
+      console.error("Failed to load data:", e);
+    }
   }, []);
+  useEffect(() => {
+    void reloadDesigns().finally(() => setLoading(false));
+  }, [reloadDesigns]);
 
   const saveNow = useCallback(async () => {
     const designId = activeIdRef.current;
@@ -342,6 +342,7 @@ export function useDesigns(
     conflict: collaboration.conflict,
     resolveConflict,
     refresh,
+    reloadDesigns,
     designs,
     templates,
     activeDesign,
