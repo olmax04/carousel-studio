@@ -183,3 +183,70 @@ test("connecting to the remote renderer gives up after a finite timeout instead 
   const timeout = (calls.connect[0]?.[1] as { timeout?: number } | undefined)?.timeout;
   assert.ok(typeof timeout === "number" && timeout > 0 && Number.isFinite(timeout), `connect timeout is a positive finite number, got ${timeout}`);
 });
+
+test("an unreachable remote renderer is named without its credentials or query", async (t) => {
+  const endpoint = "wss://user:secret@render.example.com/?token=abc";
+  const browserType = {
+    launch: async () => { throw new Error("not used"); },
+    connect: async (url: string) => { throw new Error(`browserType.connect: WebSocket error: ${url} 401 Unauthorized\nCall log:\n  - <ws connecting> ${url}`); },
+  } as unknown as Pick<BrowserType, "launch" | "connect">;
+  const renderer = createPlaywrightRenderer({ wsEndpoint: endpoint, browserType });
+  t.after(() => renderer.close());
+
+  await assert.rejects(renderer.render(HTML, OPTIONS), (error: Error) => {
+    assert.ok(error instanceof RendererUnavailableError);
+    assert.match(error.message, /render\.example\.com/);
+    assert.doesNotMatch(error.message, /secret/);
+    assert.doesNotMatch(error.message, /abc/);
+    return true;
+  });
+});
+
+test("a late disconnect from a browser closed earlier does not drop the browser started after it", async (t) => {
+  const { browserType, calls, browsers } = fakeChromium();
+  const renderer = createPlaywrightRenderer({ wsEndpoint: ENDPOINT, browserType });
+  t.after(() => renderer.close());
+
+  await renderer.render(HTML, OPTIONS);
+  await renderer.close();
+  await renderer.render(HTML, OPTIONS);
+  assert.equal(calls.connect.length, 2);
+
+  browsers[0]?.emit("disconnected");
+  await renderer.render(HTML, OPTIONS);
+
+  assert.equal(calls.connect.length, 2, "the newer browser is reused");
+  assert.equal(browsers[1]?.contexts.length, 2);
+});
+
+test("a render that hangs is cut off as unavailable, and the next render starts on a fresh browser", async (t) => {
+  class HungBrowser extends FakeBrowser {
+    override newContext(): Promise<FakeContext> {
+      return new Promise(() => {});
+    }
+  }
+  const page = () => ({ setContent: async () => {}, waitForSelector: async () => null, screenshot: async () => Buffer.from(PNG) });
+  const browsers: FakeBrowser[] = [];
+  let connects = 0;
+  const browserType = {
+    launch: async () => { throw new Error("not used"); },
+    connect: async () => {
+      const browser = connects++ === 0 ? new HungBrowser(page) : new FakeBrowser(page);
+      browsers.push(browser);
+      return browser;
+    },
+  } as unknown as Pick<BrowserType, "launch" | "connect">;
+  const renderer = createPlaywrightRenderer({ wsEndpoint: ENDPOINT, browserType, renderTimeoutMs: 50 });
+  t.after(() => renderer.close());
+
+  await assert.rejects(renderer.render(HTML, OPTIONS), (error: Error) => {
+    assert.ok(error instanceof RendererUnavailableError, `expected RendererUnavailableError, got ${error.name}: ${error.message}`);
+    return true;
+  });
+  assert.equal(browsers[0]?.closed, 1, "the hung browser is closed");
+
+  const png = await renderer.render(HTML, OPTIONS);
+
+  assert.equal(connects, 2, "the next render connects again");
+  assert.deepEqual([...png], [...PNG]);
+});

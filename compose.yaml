@@ -38,12 +38,14 @@ services:
         # Must equal the exact "playwright" version in package.json: bump both together.
         PLAYWRIGHT_VERSION: 1.66.0
       dockerfile_inline: |
+        FROM node:24-bookworm-slim
         ARG PLAYWRIGHT_VERSION
-        FROM mcr.microsoft.com/playwright:v$${PLAYWRIGHT_VERSION}-noble
-        ARG PLAYWRIGHT_VERSION
-        RUN npm install --global playwright@$${PLAYWRIGHT_VERSION} && npm cache clean --force
+        ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
+        RUN npm install --global playwright@$${PLAYWRIGHT_VERSION} \
+          && playwright install --with-deps --only-shell chromium \
+          && npm cache clean --force && rm -rf /var/lib/apt/lists/*
     command: ["playwright", "run-server", "--port", "3000", "--host", "0.0.0.0"]
-    user: pwuser
+    user: node
     init: true
     shm_size: 1gb
     restart: unless-stopped

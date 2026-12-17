@@ -4,7 +4,7 @@ import { serveStatic } from "@hono/node-server/serve-static";
 import { createServerApp } from "./app.js";
 import { loadConfig } from "./config.js";
 import { openDatabase } from "./db.js";
-import { createPlaywrightRenderer } from "./render/playwright.js";
+import { createPlaywrightRenderer, redactEndpoint } from "./render/playwright.js";
 import { seedTemplates } from "./seed-templates.js";
 import { createLocalStorage } from "./storage/local.js";
 import { createR2Client, createR2Storage } from "./storage/r2.js";
@@ -26,7 +26,7 @@ if (existsSync("dist/index.html")) {
 }
 
 const server = serve({ fetch: app.fetch, hostname: config.host, port: config.port }, ({ address, port }) => {
-  const render = config.renderer.wsEndpoint ? `remote ${config.renderer.wsEndpoint}` : "local chromium";
+  const render = config.renderer.wsEndpoint ? `remote ${redactEndpoint(config.renderer.wsEndpoint)}` : "local chromium";
   console.log(`carousel-studio API on http://${address}:${port} (storage: ${config.storage.driver}, render: ${render})`);
 });
 

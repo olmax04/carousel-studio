@@ -250,3 +250,13 @@ test("an uploaded TTF font is listed under a Custom-<uuid> family and served fro
   assert.deepEqual(await json("GET", "/api/fonts"), [font]);
   assert.deepEqual(await json("GET", "/api/uploads"), { images: [], cursor: null });
 });
+
+test("when the renderer is unavailable the 503 says why, in the renderer's own words", async (t) => {
+  const { json, createDesign, control } = await startApp(t);
+  const design = await createDesign({ name: "Offline reason", canvas_json: canvas(0) });
+
+  control.output = async () => { throw new RendererUnavailableError("Remote renderer at ws://renderer:3000/ could not be reached"); };
+  const unavailable = await json<{ error: string }>("GET", `/api/designs/${design.id}/render`, undefined, 503);
+
+  assert.match(unavailable.error, /Remote renderer at ws:\/\/renderer:3000\/ could not be reached/);
+});
