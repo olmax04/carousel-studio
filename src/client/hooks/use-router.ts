@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback } from "preact/hooks";
+import { parseRoute } from "../lib/routes";
 
 export function useRouter() {
   const [path, setPath] = useState(window.location.pathname);
@@ -14,9 +15,8 @@ export function useRouter() {
     return () => window.removeEventListener("popstate", handler);
   }, []);
 
-  // Parse /design/:id
-  const match = path.match(/^\/design\/([^/]+)$/);
-  const designId = match ? match[1] : null;
+  const route = parseRoute(path);
+  const designId = route.name === "design" ? route.id : null;
 
-  return { path, navigate, designId };
+  return { path, navigate, route, designId };
 }

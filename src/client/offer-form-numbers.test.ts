@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { emptyOfferForm, toOfferPayload, validateOfferForm, type OfferFormState } from "./lib/offer-form";
+import { emptyOfferForm, fromOffer, toOfferPayload, validateOfferForm, type OfferFormState } from "./lib/offer-form";
 
 const CYRILLIC = /[А-Яа-яЁё]/;
 
@@ -34,4 +34,19 @@ test("a price, area or room count that is not a number is reported under its fie
     }
     assert.ok(!JSON.stringify(payload).includes("NaN"), label);
   }
+});
+
+test("a loaded offer shows its numbers the way they are typed: spaces between thousands, a decimal comma", () => {
+  const state = fromOffer({
+    ...toOfferPayload(form()),
+    price: 1250000,
+    area_m2: 85.5,
+    rooms: 3,
+    id: "offer-1",
+    created_at: "2026-12-01 10:00:00",
+    updated_at: "2026-12-01 10:00:00",
+  });
+  assert.equal(state.price, "1 250 000");
+  assert.equal(state.area_m2, "85,5");
+  assert.equal(state.rooms, "3");
 });

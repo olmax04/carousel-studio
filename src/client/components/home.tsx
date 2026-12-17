@@ -1,5 +1,5 @@
 import { useState, useCallback } from "preact/hooks";
-import { Plus, Trash2, Edit3, Sparkles } from "lucide-preact";
+import { Plus, Trash2, Edit3, Sparkles, GalleryHorizontal } from "lucide-preact";
 import type { Design, Template } from "../types";
 import { api } from "../api";
 import { TemplateCard } from "./template-card";
@@ -62,13 +62,26 @@ export function Home({
               {designs.length} design{designs.length !== 1 ? "s" : ""}
             </p>
           </div>
-          <button
-            class="btn btn-primary"
-            onClick={handleCreate}
-          >
-            <Plus size={16} />
-            New design
-          </button>
+          <div class="flex items-center gap-2">
+            <a
+              class="btn btn-ghost no-underline"
+              href="/offers"
+              onClick={(e) => {
+                e.preventDefault();
+                navigate("/offers");
+              }}
+            >
+              <GalleryHorizontal size={16} />
+              Карусели
+            </a>
+            <button
+              class="btn btn-primary"
+              onClick={handleCreate}
+            >
+              <Plus size={16} />
+              New design
+            </button>
+          </div>
         </div>
       </div>
 

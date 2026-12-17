@@ -113,7 +113,9 @@ export function toOfferPayload(state: OfferFormState): OfferPayload {
   };
 }
 
-const numberText = (value: number | null) => (value === null ? "" : String(value));
+/** A stored number as a person types it here: "250 000", "85,5". */
+const numberText = (value: number | null) =>
+  value === null ? "" : new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 20 }).format(value).replace(/[\u00a0\u202f]/g, " ");
 
 export function fromOffer(offer: Offer): OfferFormState {
   return {
