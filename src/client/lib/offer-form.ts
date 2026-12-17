@@ -166,3 +166,8 @@ export function fieldFromApiError(message: string): OfferField | null {
   const named = message.match(/^([a-z0-9_]+)[.:]/)?.[1];
   return named && FIELDS.has(named) ? (named as OfferField) : null;
 }
+
+/** Whether the form differs from its baseline: what was last saved, or the blank form a new offer started as. */
+export function isOfferFormDirty(form: OfferFormState, baseline: OfferFormState): boolean {
+  return JSON.stringify(toOfferPayload(form)) !== JSON.stringify(toOfferPayload(baseline));
+}

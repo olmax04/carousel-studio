@@ -1,11 +1,12 @@
 import type { ComponentChildren } from "preact";
-import { useEffect, useMemo, useState } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
 import { api } from "../api";
 import type { BrandKit } from "../types";
 import {
   emptyOfferForm,
   fieldFromApiError,
   fromOffer,
+  isOfferFormDirty,
   toOfferPayload,
   validateOfferForm,
   type Language,
@@ -69,6 +70,9 @@ export function OfferPage({ offerId, navigate }: { offerId: string | null; navig
   const [generalError, setGeneralError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [note, setNote] = useState<string | null>(null);
+  /** What the form is compared with to tell unsaved changes; null until loaded. */
+  const [baseline, setBaseline] = useState<OfferFormState | null>(null);
+  const [uploading, setUploading] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -82,18 +86,35 @@ export function OfferPage({ offerId, navigate }: { offerId: string | null; navig
         setLoaded({ themes, brandKits, detail });
         if (detail) {
           setForm(fromOffer(detail));
+          setBaseline(fromOffer(detail));
           setSaved(detail);
         } else {
           const estate = themes.find((theme) => /estate/i.test(theme.name)) ?? themes[0];
-          setForm((prev) => ({ ...prev, theme_design_id: estate?.id ?? "" }));
+          const blank = { ...emptyOfferForm(), theme_design_id: estate?.id ?? "" };
+          setForm(blank);
+          setBaseline(blank);
         }
       })
       .catch((e: Error) => { if (active) setLoadError(e.message); });
     return () => { active = false; };
   }, [offerId]);
 
-  const savedPayload = useMemo(() => (saved ? JSON.stringify(toOfferPayload(fromOffer(saved))) : null), [saved]);
-  const dirty = savedPayload !== JSON.stringify(toOfferPayload(form));
+  const dirty = baseline !== null && isOfferFormDirty(form, baseline);
+  const dirtyRef = useRef(dirty);
+  dirtyRef.current = dirty;
+
+  useEffect(() => {
+    if (!dirty) return;
+    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [dirty]);
+
+  /** Leaving the page asks first while there are unsaved changes. */
+  const leave = (to: string) => {
+    if (dirtyRef.current && !window.confirm("Изменения в оффере не сохранены. Уйти со страницы без сохранения?")) return;
+    navigate(to);
+  };
 
   const set = <K extends OfferField>(field: K, value: OfferFormState[K]) => {
     setForm((prev) => ({ ...prev, [field]: value }));
@@ -113,6 +134,10 @@ export function OfferPage({ offerId, navigate }: { offerId: string | null; navig
   const save = async (): Promise<boolean> => {
     setGeneralError(null);
     setNote(null);
+    if (uploading) {
+      setGeneralError("Дождитесь, пока загрузятся фото.");
+      return false;
+    }
     const found = validateOfferForm(form);
     setErrors(found);
     const firstInvalid = Object.keys(found)[0] as OfferField | undefined;
@@ -129,13 +154,18 @@ export function OfferPage({ offerId, navigate }: { offerId: string | null; navig
         navigate(`/offers/${created.id}`);
         return false;
       }
-      setSaved(await api<Offer>("PUT", `/api/offers/${offerId}`, payload));
+      const updated = await api<Offer>("PUT", `/api/offers/${offerId}`, payload);
+      setSaved(updated);
+      setBaseline(fromOffer(updated));
       setNote("Сохранено");
       return true;
     } catch (e) {
       const message = (e as Error).message;
       const field = fieldFromApiError(message);
-      if (field) setErrors({ [field]: message });
+      if (field) {
+        setErrors({ [field]: message });
+        document.getElementById(inputId(field))?.focus();
+      }
       setGeneralError(field ? "Оффер не сохранён: исправьте отмеченные поля." : `Оффер не сохранён: ${message}`);
       return false;
     } finally {
@@ -145,16 +175,20 @@ export function OfferPage({ offerId, navigate }: { offerId: string | null; navig
 
   const title = offerId ? (saved?.title ?? "Оффер") : "Новый оффер";
   const header = (
-    <ScreenHeader navigate={navigate} back={{ to: "/offers", label: "Карусели" }} title={title}>
+    <ScreenHeader navigate={leave} back={{ to: "/offers", label: "Карусели" }} title={title}>
       {loaded && (
         <>
           {note && !dirty && <span class="text-fine text-muted" role="status">{note}</span>}
-          {offerId && dirty && <span class="text-fine text-muted">Есть несохранённые изменения</span>}
+          {uploading ? (
+            <span class="text-fine text-muted">Загружаются фото…</span>
+          ) : (
+            dirty && <span class="text-fine text-muted">Есть несохранённые изменения</span>
+          )}
           <button
             type="submit"
             form="offer-form"
             class={`btn ${offerId ? "btn-secondary" : "btn-primary"}`}
-            disabled={saving || (!!offerId && !dirty)}
+            disabled={saving || uploading || (!!offerId && !dirty)}
           >
             {saving ? "Сохранение…" : offerId ? "Сохранить" : "Создать оффер"}
           </button>
@@ -186,8 +220,11 @@ export function OfferPage({ offerId, navigate }: { offerId: string | null; navig
   const toggleLanguage = (code: Language, on: boolean) =>
     set("languages", LANGUAGES.map((l) => l.code).filter((c) => (c === code ? on : form.languages.includes(c))));
 
+  // A file dropped anywhere but the photo block would open in the tab and lose the form.
+  const ignoreDrop = (e: DragEvent) => e.preventDefault();
+
   return (
-    <div class="h-full overflow-y-auto bg-background">
+    <div class="h-full overflow-y-auto bg-background" onDragOver={ignoreDrop} onDrop={ignoreDrop}>
       {header}
       <div class="max-w-[80rem] mx-auto px-6 py-6 grid gap-10 lg:grid-cols-[minmax(0,26rem)_minmax(0,1fr)] items-start">
         <form
@@ -233,6 +270,8 @@ export function OfferPage({ offerId, navigate }: { offerId: string | null; navig
                   class="field cursor-pointer"
                   id={inputId("currency")}
                   value={form.currency}
+                  aria-invalid={errors.currency ? true : undefined}
+                  aria-describedby={errors.currency ? errorId("currency") : undefined}
                   onChange={(e) => set("currency", (e.target as HTMLSelectElement).value)}
                 >
                   {[...new Set([...CURRENCIES, form.currency || "EUR"])].map((code) => <option key={code} value={code}>{code}</option>)}
@@ -253,7 +292,7 @@ export function OfferPage({ offerId, navigate }: { offerId: string | null; navig
           </Section>
 
           <section aria-labelledby="offer-photos-label">
-            <OfferPhotos photos={form.photos} onChange={(photos) => set("photos", photos)} error={errors.photos} />
+            <OfferPhotos photos={form.photos} onChange={(photos) => set("photos", photos)} onUploading={setUploading} error={errors.photos} />
           </section>
 
           <Section title="Тексты">
@@ -317,6 +356,8 @@ export function OfferPage({ offerId, navigate }: { offerId: string | null; navig
                 class="field cursor-pointer"
                 id={inputId("brand_kit_id")}
                 value={form.brand_kit_id}
+                aria-invalid={errors.brand_kit_id ? true : undefined}
+                aria-describedby={errors.brand_kit_id ? errorId("brand_kit_id") : undefined}
                 onChange={(e) => set("brand_kit_id", (e.target as HTMLSelectElement).value)}
               >
                 <option value="">Без бренд-кита</option>
@@ -331,7 +372,9 @@ export function OfferPage({ offerId, navigate }: { offerId: string | null; navig
           offerId={offerId}
           generation={loaded.detail?.generation ?? null}
           carousels={loaded.detail?.carousels ?? []}
-          navigate={navigate}
+          navigate={leave}
+          saving={saving}
+          uploading={uploading}
           beforeGenerate={async () => (dirty ? save() : true)}
         />
       </div>

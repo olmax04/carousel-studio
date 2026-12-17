@@ -6,6 +6,8 @@ import { movePhoto, removePhoto } from "../lib/photos";
 interface OfferPhotosProps {
   photos: string[];
   onChange: (photos: string[]) => void;
+  /** True while files are uploading. */
+  onUploading: (uploading: boolean) => void;
   error?: string;
 }
 
@@ -20,7 +22,7 @@ async function upload(file: File): Promise<string> {
   return data.url;
 }
 
-export function OfferPhotos({ photos, onChange, error }: OfferPhotosProps) {
+export function OfferPhotos({ photos, onChange, onUploading, error }: OfferPhotosProps) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [progress, setProgress] = useState<string | null>(null);
   const [failures, setFailures] = useState<string[]>([]);
@@ -30,8 +32,9 @@ export function OfferPhotos({ photos, onChange, error }: OfferPhotosProps) {
 
   const addFiles = async (files: FileList | null) => {
     const list = Array.from(files ?? []);
-    if (list.length === 0) return;
+    if (list.length === 0 || progress !== null) return;
     setFailures([]);
+    onUploading(true);
     for (const [i, file] of list.entries()) {
       setProgress(`Загрузка ${i + 1} из ${list.length}…`);
       try {
@@ -43,13 +46,21 @@ export function OfferPhotos({ photos, onChange, error }: OfferPhotosProps) {
       }
     }
     setProgress(null);
+    onUploading(false);
     if (inputRef.current) inputRef.current.value = "";
   };
 
   const describedBy = [error && "offer-photos-error", "offer-photos-hint"].filter(Boolean).join(" ");
 
   return (
-    <div>
+    <div
+      onDragOver={(e) => e.preventDefault()}
+      onDrop={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        void addFiles(e.dataTransfer?.files ?? null);
+      }}
+    >
       <div class="flex items-baseline justify-between mb-2">
         <h3 id="offer-photos-label" class="text-heading-3 text-foreground m-0">Фото</h3>
         <span id="offer-photos-hint" class="text-fine text-muted tabular-nums">{photos.length} из {MAX_OFFER_PHOTOS}</span>
@@ -101,12 +112,8 @@ export function OfferPhotos({ photos, onChange, error }: OfferPhotosProps) {
           <button
             type="button"
             class="dropzone w-full h-full flex flex-col items-center justify-center gap-1.5 p-2 text-center"
+            id="offer-photos"
             onClick={() => inputRef.current?.click()}
-            onDragOver={(e) => e.preventDefault()}
-            onDrop={(e) => {
-              e.preventDefault();
-              void addFiles(e.dataTransfer?.files ?? null);
-            }}
             disabled={progress !== null}
           >
             <ImagePlus size={18} />

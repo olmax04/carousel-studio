@@ -1,8 +1,9 @@
-import { useEffect, useState } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
 import { Check, ImageOff, PenLine, TriangleAlert, Undo2 } from "lucide-preact";
 import { api } from "../api";
 import type { Language } from "../lib/offer-form";
-import { languageName, parseHashtags } from "../lib/offer-labels";
+import { carouselEdits, createSaveQueue, mergeSaved, type CarouselDraft } from "../lib/carousel-save";
+import { languageName } from "../lib/offer-labels";
 import { describeWarning, type AnyWarning } from "../lib/warnings";
 
 export interface Carousel {
@@ -52,9 +53,17 @@ interface CarouselCardProps {
 export function CarouselCard({ carousel, navigate, onChange }: CarouselCardProps) {
   const [design, setDesign] = useState<DesignPages | null>(null);
   const [designError, setDesignError] = useState(false);
-  const [caption, setCaption] = useState(carousel.caption);
-  const [hashtags, setHashtags] = useState(carousel.hashtags.join(" "));
-  const [busy, setBusy] = useState(false);
+  // The inputs, also in a ref so a queued save reads what they hold when it is sent.
+  const draftRef = useRef<CarouselDraft>({ caption: carousel.caption, hashtags: carousel.hashtags.join(" ") });
+  const [draft, setDraftState] = useState(draftRef.current);
+  const setDraft = (next: CarouselDraft) => {
+    draftRef.current = next;
+    setDraftState(next);
+  };
+  /** The carousel as the server last answered. */
+  const savedRef = useRef(carousel);
+  const enqueue = useRef(createSaveQueue()).current;
+  const [statusBusy, setStatusBusy] = useState(false);
   const [note, setNote] = useState<{ text: string; error?: boolean } | null>(null);
   const approved = carousel.status === "approved";
   const fieldId = `carousel-${carousel.id}`;
@@ -67,28 +76,22 @@ export function CarouselCard({ carousel, navigate, onChange }: CarouselCardProps
     return () => { active = false; };
   }, [carousel.design_id]);
 
-  const edits = () => {
-    const tags = parseHashtags(hashtags);
-    return {
-      ...(caption !== carousel.caption && { caption }),
-      ...(tags.join(" ") !== carousel.hashtags.join(" ") && { hashtags: tags }),
-    };
-  };
-
-  const save = async (change: { caption?: string; hashtags?: string[]; status?: Carousel["status"] }, done: string) => {
-    if (Object.keys(change).length === 0) return;
-    setBusy(true);
-    setNote(null);
-    try {
+  /** Saves the edited texts, and the status when given; one save at a time, edits read when it is sent. */
+  const save = (done: string, status?: Carousel["status"]) => {
+    if (status) setStatusBusy(true);
+    enqueue(async () => {
+      const sent = carouselEdits(draftRef.current, savedRef.current);
+      const change = status ? { ...sent, status } : sent;
+      if (Object.keys(change).length === 0) return;
+      setNote(null);
       const updated = await api<Carousel>("PUT", `/api/carousels/${carousel.id}`, change);
+      savedRef.current = updated;
       onChange(updated);
-      setHashtags(updated.hashtags.join(" "));
+      setDraft(mergeSaved(draftRef.current, sent, updated));
       setNote({ text: done });
-    } catch (e) {
-      setNote({ text: `Не сохранилось: ${(e as Error).message}`, error: true });
-    } finally {
-      setBusy(false);
-    }
+    })
+      .catch((e: Error) => setNote({ text: `Не сохранилось: ${e.message}`, error: true }))
+      .finally(() => { if (status) setStatusBusy(false); });
   };
 
   const pages = design ? [...design.pages].sort((a, b) => a.sort_order - b.sort_order) : [];
@@ -140,9 +143,9 @@ export function CarouselCard({ carousel, navigate, onChange }: CarouselCardProps
           class="field h-auto py-2 resize-y"
           rows={5}
           maxLength={2200}
-          value={caption}
-          onInput={(e) => setCaption((e.target as HTMLTextAreaElement).value)}
-          onBlur={() => save(edits(), "Подпись сохранена")}
+          value={draft.caption}
+          onInput={(e) => setDraft({ ...draftRef.current, caption: (e.target as HTMLTextAreaElement).value })}
+          onBlur={() => save("Подпись сохранена")}
         />
       </div>
       <div>
@@ -150,9 +153,9 @@ export function CarouselCard({ carousel, navigate, onChange }: CarouselCardProps
         <input
           id={`${fieldId}-hashtags`}
           class="field"
-          value={hashtags}
-          onInput={(e) => setHashtags((e.target as HTMLInputElement).value)}
-          onBlur={() => save(edits(), "Хэштеги сохранены")}
+          value={draft.hashtags}
+          onInput={(e) => setDraft({ ...draftRef.current, hashtags: (e.target as HTMLInputElement).value })}
+          onBlur={() => save("Хэштеги сохранены")}
         />
       </div>
 
@@ -169,12 +172,12 @@ export function CarouselCard({ carousel, navigate, onChange }: CarouselCardProps
           Открыть в редакторе
         </a>
         {approved ? (
-          <button class="btn btn-ghost" disabled={busy} onClick={() => save({ ...edits(), status: "draft" }, "Возвращена в черновик")}>
+          <button class="btn btn-ghost" disabled={statusBusy} onClick={() => save("Возвращена в черновик", "draft")}>
             <Undo2 size={14} />
             Вернуть в черновик
           </button>
         ) : (
-          <button class="btn btn-secondary" disabled={busy} onClick={() => save({ ...edits(), status: "approved" }, "Карусель утверждена")}>
+          <button class="btn btn-secondary" disabled={statusBusy} onClick={() => save("Карусель утверждена", "approved")}>
             <Check size={14} />
             Утвердить
           </button>

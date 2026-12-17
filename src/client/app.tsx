@@ -25,6 +25,12 @@ export function App() {
     const interval = setInterval(() => {if (!document.hidden) designState.refresh();}, 60000);
     return () => clearInterval(interval);
   }, [openDocument, designState.refresh]);
+  // Coming back to the gallery: designs may have been added meanwhile (carousels are designs).
+  const shownRoute = useRef(route.name);
+  useEffect(() => {
+    if (route.name === "home" && shownRoute.current !== "home") void designState.reloadDesigns();
+    shownRoute.current = route.name;
+  }, [route.name]);
   const brandState = useBrandKits();
   const fontState = useFonts();
 

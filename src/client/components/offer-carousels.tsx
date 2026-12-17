@@ -1,6 +1,7 @@
 import { useEffect, useState } from "preact/hooks";
-import { KeyRound, LoaderCircle, Sparkles } from "lucide-preact";
+import { KeyRound, LoaderCircle, RefreshCw, Sparkles } from "lucide-preact";
 import { api, ApiError } from "../api";
+import { generateButton } from "../lib/generate-button";
 import { pollGeneration, type Generation } from "../lib/generation-poll";
 import { CarouselCard, type Carousel } from "./carousel-card";
 
@@ -9,11 +10,15 @@ interface OfferCarouselsProps {
   generation: Generation | null;
   carousels: Carousel[];
   navigate: (to: string) => void;
+  /** The offer form is being saved. */
+  saving: boolean;
+  /** Offer photos are still uploading. */
+  uploading: boolean;
   /** Saves unsaved form edits first; false when the form has errors. */
   beforeGenerate: () => Promise<boolean>;
 }
 
-type Problem = { kind: "key" } | { kind: "message"; text: string };
+type Problem = { kind: "key" } | { kind: "busy" } | { kind: "message"; text: string };
 
 const inProgress = (generation: Generation | null) => generation?.status === "queued" || generation?.status === "running";
 
@@ -28,12 +33,20 @@ function byGeneration(carousels: Carousel[]) {
   return groups;
 }
 
-export function OfferCarousels({ offerId, generation: initialGeneration, carousels: initialCarousels, navigate, beforeGenerate }: OfferCarouselsProps) {
+export function OfferCarousels({
+  offerId, generation: initialGeneration, carousels: initialCarousels, navigate, saving, uploading, beforeGenerate,
+}: OfferCarouselsProps) {
   const [generation, setGeneration] = useState(initialGeneration);
   const [carousels, setCarousels] = useState(initialCarousels);
   const [starting, setStarting] = useState(false);
   const [problem, setProblem] = useState<Problem | null>(null);
-  const running = inProgress(generation);
+  /** Polling gave up: the last known status may be stale. Holds the reason. */
+  const [statusUnknown, setStatusUnknown] = useState<string | null>(null);
+  const [checking, setChecking] = useState(false);
+  /** Bumped to start polling again after a re-check. */
+  const [pollRound, setPollRound] = useState(0);
+  const running = inProgress(generation) && statusUnknown === null;
+  const button = generateButton({ saved: offerId !== null, running, starting, saving, uploading });
 
   useEffect(() => {
     if (!offerId || !generation || !running) return;
@@ -41,26 +54,45 @@ export function OfferCarousels({ offerId, generation: initialGeneration, carouse
     pollGeneration(() => api<Generation>("GET", `/api/generations/${generation.id}`), { intervalMs: 2000, signal: controller.signal })
       .then(async (finished) => {
         setGeneration(finished);
+        setProblem((current) => (current?.kind === "busy" ? null : current));
         setCarousels(await api<Carousel[]>("GET", `/api/offers/${offerId}/carousels`));
       })
       .catch((e: Error) => {
-        if (e.name !== "AbortError") setProblem({ kind: "message", text: `Не удалось узнать, как идёт генерация: ${e.message}` });
+        if (e.name !== "AbortError") setStatusUnknown(e.message);
       });
     return () => controller.abort();
-  }, [offerId, generation?.id, running]);
+  }, [offerId, generation?.id, running, pollRound]);
+
+  const recheck = async () => {
+    if (!offerId) return;
+    setChecking(true);
+    try {
+      const detail = await api<{ generation: Generation | null; carousels: Carousel[] }>("GET", `/api/offers/${offerId}`);
+      setGeneration(detail.generation);
+      setCarousels(detail.carousels);
+      setStatusUnknown(null);
+      setPollRound((round) => round + 1);
+    } catch (e) {
+      setStatusUnknown((e as Error).message);
+    } finally {
+      setChecking(false);
+    }
+  };
 
   const generate = async () => {
     if (!offerId) return;
     setProblem(null);
-    if (!await beforeGenerate()) return;
     setStarting(true);
     try {
+      if (!await beforeGenerate()) return;
       const started = await api<{ generation: Generation }>("POST", `/api/offers/${offerId}/generate`);
+      setStatusUnknown(null);
       setGeneration(started.generation);
     } catch (e) {
       if (e instanceof ApiError && e.status === 503) setProblem({ kind: "key" });
       else if (e instanceof ApiError && e.status === 409) {
-        setProblem({ kind: "message", text: "Генерация уже идёт — дождитесь, пока она закончится." });
+        setProblem({ kind: "busy" });
+        setStatusUnknown(null);
         const detail = await api<{ generation: Generation | null }>("GET", `/api/offers/${offerId}`).catch(() => null);
         if (detail) setGeneration(detail.generation);
       } else setProblem({ kind: "message", text: `Генерация не запустилась: ${(e as Error).message}` });
@@ -76,11 +108,12 @@ export function OfferCarousels({ offerId, generation: initialGeneration, carouse
     <section class="flex flex-col gap-4 min-w-0" aria-labelledby="carousels-title">
       <div class="flex items-center justify-between gap-3">
         <h2 id="carousels-title" class="text-heading-2 text-foreground m-0">Карусели</h2>
-        <button class={`btn ${offerId ? "btn-primary" : "btn-secondary"}`} onClick={generate} disabled={!offerId || running || starting}>
-          {running || starting ? <LoaderCircle size={16} class="motion-safe:animate-spin" /> : <Sparkles size={16} />}
+        <button class={`btn ${offerId ? "btn-primary" : "btn-secondary"}`} onClick={generate} disabled={button.disabled}>
+          {button.busy ? <LoaderCircle size={16} class="motion-safe:animate-spin" /> : <Sparkles size={16} />}
           {carousels.length > 0 ? "Сгенерировать заново" : "Сгенерировать"}
         </button>
       </div>
+      {button.hint && <p class="text-fine text-muted text-right m-0 -mt-2">{button.hint}</p>}
 
       {problem?.kind === "key" && (
         <div class="rounded-md bg-warning-tint text-warning p-4 flex gap-3" role="alert">
@@ -94,7 +127,19 @@ export function OfferCarousels({ offerId, generation: initialGeneration, carouse
           </div>
         </div>
       )}
+      {problem?.kind === "busy" && (
+        <p class="text-body-sm text-muted m-0" role="status">Генерация уже идёт — дождитесь, пока она закончится.</p>
+      )}
       {problem?.kind === "message" && <p class="text-body-sm text-danger m-0" role="alert">{problem.text}</p>}
+      {statusUnknown !== null && (
+        <div class="flex flex-wrap items-center gap-3" role="alert">
+          <p class="text-body-sm text-danger m-0">Статус генерации неизвестен: {statusUnknown}</p>
+          <button class="btn btn-secondary" onClick={recheck} disabled={checking}>
+            <RefreshCw size={14} class={checking ? "motion-safe:animate-spin" : undefined} />
+            Проверить снова
+          </button>
+        </div>
+      )}
 
       {running && (
         <p class="flex items-center gap-2 text-body-sm text-info m-0" role="status">
