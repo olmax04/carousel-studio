@@ -2,13 +2,14 @@ import { fileURLToPath } from "node:url";
 import { defineConfig } from "vite";
 import preact from "@preact/preset-vite";
 import tailwindcss from "@tailwindcss/vite";
+import { fontSubsets } from "./scripts/font-subsets.mjs";
 
 // An absolute file path: dev pre-bundling (esbuild) reads "/src/..." as a path
 // from the filesystem root, so a root-relative alias only works in `vite build`.
 const jspdfOptional = fileURLToPath(new URL("./src/client/lib/jspdf-optional.ts", import.meta.url));
 
 export default defineConfig({
-  plugins: [preact(), tailwindcss()],
+  plugins: [fontSubsets(), preact(), tailwindcss()],
   build: { outDir: "dist" },
   resolve: {
     alias: {

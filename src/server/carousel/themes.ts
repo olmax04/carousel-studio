@@ -1,10 +1,157 @@
-// Built-in carousel themes (template designs with cover / gallery / cta pages).
-// Red-phase stub: signature only.
+// Carousel themes: template designs (is_template = 1) whose pages are titled by
+// role — cover, gallery, cta — and whose objects carry the pipeline's field
+// names. Themes are data, edited in the editor like any design; the built-in
+// «Estate» is seeded once and then belongs to the user.
 
 import type { Database } from "../db.js";
 
+export type Role = "cover" | "gallery" | "cta";
+export const ROLES: Role[] = ["cover", "gallery", "cta"];
+
+export const roleOf = (title: string): Role | null => {
+  const role = title.trim().toLowerCase();
+  return (ROLES as string[]).includes(role) ? (role as Role) : null;
+};
+
+export interface Theme {
+  id: string;
+  name: string;
+  width: number;
+  height: number;
+  roles: Role[];
+}
+
+/** Template designs that have at least a cover page, newest edit first. */
+export async function listThemes(db: Database): Promise<Theme[]> {
+  const designs = await db.query<{ id: string; name: string; width: number; height: number }>(
+    "SELECT id, name, width, height FROM designs WHERE is_template = 1 ORDER BY updated_at DESC, rowid DESC",
+  );
+  const themes: Theme[] = [];
+  for (const design of designs) {
+    const roles = await themeRoles(db, design.id);
+    if (roles.includes("cover")) themes.push({ ...design, roles });
+  }
+  return themes;
+}
+
+export async function themeRoles(db: Database, designId: string): Promise<Role[]> {
+  const pages = await db.query<{ title: string }>("SELECT title FROM pages WHERE design_id = ? ORDER BY sort_order", [designId]);
+  return ROLES.filter((role) => pages.some((page) => roleOf(page.title) === role));
+}
+
+// ── Estate ──────────────────────────────────────────────────────────────
+//
+// Editorial real-estate look: full-bleed photo, a dark scrim at the top for a
+// Playfair headline over an uppercase Inter meta line, a pale-yellow price pill.
+// 1080×1350, every text inside the 80 px safe zone, every text with maxLines so
+// long values shrink instead of overflowing.
+
+export const ESTATE_ID = "theme-estate";
+const W = 1080;
+const H = 1350;
+const INK = "#141414";
+
+/** A flat placeholder the size of its slot, so the theme reads well in the editor before it is filled. */
+function placeholder(width: number, height: number, label: string) {
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">` +
+    `<rect width="100%" height="100%" fill="#cfc8bd"/>` +
+    `<text x="50%" y="50%" fill="#8a8276" font-family="sans-serif" font-size="28" letter-spacing="4" text-anchor="middle">${label}</text></svg>`;
+  return `data:image/svg+xml;base64,${Buffer.from(svg).toString("base64")}`;
+}
+
+const LOGO_PLACEHOLDER = `data:image/svg+xml;base64,${Buffer.from(
+  `<svg xmlns="http://www.w3.org/2000/svg" width="220" height="88" viewBox="0 0 220 88"><rect x="1" y="1" width="218" height="86" rx="8" fill="none" stroke="#ffffff" stroke-width="2" stroke-dasharray="6 6"/>` +
+  `<text x="110" y="54" fill="#ffffff" font-family="sans-serif" font-size="24" letter-spacing="6" text-anchor="middle">LOGO</text></svg>`,
+).toString("base64")}`;
+
+function photo(layerId: string, fieldName: string, left: number, width: number) {
+  return { type: "Image", layerId, fieldName, src: placeholder(width, H, fieldName.toUpperCase().replace("_", " ")), left, top: 0, width, height: H, scaleX: 1, scaleY: 1, cropX: 0, cropY: 0 };
+}
+
+const logo = { type: "Image", layerId: "logo", fieldName: "logo", src: LOGO_PLACEHOLDER, left: 80, top: 1182, width: 220, height: 88, scaleX: 1, scaleY: 1, cropX: 0, cropY: 0 };
+
+function scrim(layerId: string, top: number, height: number, from: number, to: number) {
+  return {
+    type: "Rect", layerId, left: 0, top, width: W, height, strokeWidth: 0, selectable: true,
+    fill: {
+      type: "linear", gradientUnits: "pixels", coords: { x1: 0, y1: 0, x2: 0, y2: height },
+      colorStops: [{ offset: 0, color: `rgba(0,0,0,${from})` }, { offset: 1, color: `rgba(0,0,0,${to})` }],
+    },
+  };
+}
+
+function text(layerId: string, fieldName: string, value: string, box: { left: number; top: number; width: number; height: number }, style: Record<string, unknown>) {
+  return { type: "Textbox", layerId, fieldName, text: value, ...box, scaleX: 1, scaleY: 1, splitByGrapheme: false, ...style };
+}
+
+const INTER = { fontFamily: "Inter", fontStyle: "normal" };
+const PLAYFAIR = { fontFamily: "Playfair Display", fontStyle: "normal" };
+
+const COVER = {
+  background: INK,
+  objects: [
+    photo("cover-photo", "cover_photo", 0, W),
+    scrim("top-scrim", 0, 760, 0.66, 0),
+    scrim("bottom-scrim", 1050, 300, 0, 0.42),
+    text("subline", "subline", "PREDAJ · BRATISLAVA · 85 M² · 3 IZBY", { left: 80, top: 112, width: 920, height: 30 }, {
+      ...INTER, fontSize: 26, fontWeight: "600", charSpacing: 120, fill: "rgba(255,255,255,0.86)", maxLines: 1,
+    }),
+    text("headline", "headline", "Svetlý 3-izbový byt s balkónom", { left: 80, top: 160, width: 880, height: 300 }, {
+      ...PLAYFAIR, fontSize: 92, fontWeight: "500", lineHeight: 0.95, fill: "#ffffff", maxLines: 3,
+    }),
+    { type: "Rect", layerId: "price-pill", left: 80, top: 500, width: 400, height: 84, rx: 42, ry: 42, fill: "#FFF2B2", strokeWidth: 0 },
+    text("price", "price", "€250 000", { left: 104, top: 522, width: 352, height: 42 }, {
+      ...INTER, fontSize: 36, fontWeight: "700", fill: INK, textAlign: "center", maxLines: 1,
+    }),
+    logo,
+  ],
+};
+
+const GALLERY = {
+  background: INK,
+  objects: [
+    photo("left-photo", "left_photo", 0, W / 2),
+    photo("right-photo", "right_photo", W / 2, W / 2),
+    scrim("bottom-scrim", 1050, 300, 0, 0.42),
+    logo,
+  ],
+};
+
+const CTA = {
+  background: INK,
+  objects: [
+    photo("cta-photo", "cta_photo", W / 2, W / 2),
+    { type: "Rect", layerId: "rule", left: 80, top: 262, width: 64, height: 4, fill: "#FFF2B2", strokeWidth: 0 },
+    text("cta-title", "cta_title", "Dohodnite si obhliadku", { left: 120, top: 300, width: 360, height: 360 }, {
+      ...PLAYFAIR, fontSize: 64, fontWeight: "500", lineHeight: 1, fill: "#ffffff", maxLines: 3,
+    }),
+    { type: "Rect", layerId: "button-pill", left: 80, top: 820, width: 400, height: 92, rx: 46, ry: 46, fill: "#ffffff", strokeWidth: 0 },
+    text("cta-button", "cta_button", "Napíšte nám", { left: 104, top: 846, width: 352, height: 38 }, {
+      ...INTER, fontSize: 32, fontWeight: "600", fill: INK, textAlign: "center", maxLines: 1,
+    }),
+    text("contact", "contact", "+421 900 000 000", { left: 80, top: 960, width: 400, height: 64 }, {
+      ...INTER, fontSize: 26, fontWeight: "400", lineHeight: 1.2, fill: "rgba(255,255,255,0.72)", maxLines: 2,
+    }),
+    logo,
+  ],
+};
+
+const ESTATE_PAGES = [
+  { id: `${ESTATE_ID}-cover`, title: "Cover", canvas: COVER },
+  { id: `${ESTATE_ID}-gallery`, title: "Gallery", canvas: GALLERY },
+  { id: `${ESTATE_ID}-cta`, title: "CTA", canvas: CTA },
+];
+
 /** Inserts the «Estate» theme at startup if it is missing; never overwrites an edited copy. */
 export async function seedThemes(db: Database): Promise<void> {
-  void db;
-  throw new Error("Not implemented: seedThemes");
+  const first = JSON.stringify(ESTATE_PAGES[0].canvas);
+  const { changes } = await db.run(
+    "INSERT OR IGNORE INTO designs (id, name, canvas_json, width, height, is_template) VALUES (?, ?, ?, ?, ?, 1)",
+    [ESTATE_ID, "Estate", first, W, H],
+  );
+  if (!changes) return;
+  for (const [index, page] of ESTATE_PAGES.entries()) {
+    await db.run("INSERT OR IGNORE INTO pages (id, design_id, title, canvas_json, sort_order) VALUES (?, ?, ?, ?, ?)",
+      [page.id, ESTATE_ID, page.title, JSON.stringify(page.canvas), index]);
+  }
 }

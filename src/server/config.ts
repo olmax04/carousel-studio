@@ -13,6 +13,9 @@ export interface Config {
   storage: StorageConfig;
   renderer: { wsEndpoint?: string };
   openrouterApiKey?: string;
+  /** Unset: the carousel pipeline cannot generate (POST /api/offers/{id}/generate answers 503). */
+  anthropicApiKey?: string;
+  carouselModel: string;
 }
 
 const R2_KEYS = ["R2_ACCOUNT_ID", "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY", "R2_BUCKET"] as const;
@@ -51,5 +54,7 @@ export async function loadConfig(env: Env): Promise<Config> {
     // Unset: Chromium is launched locally. Set: a `playwright run-server` to connect to.
     renderer: { wsEndpoint: wsEndpoint(env) },
     openrouterApiKey: env.OPENROUTER_API_KEY || undefined,
+    anthropicApiKey: env.ANTHROPIC_API_KEY || undefined,
+    carouselModel: env.CAROUSEL_MODEL || "claude-sonnet-5-5",
   };
 }

@@ -1,7 +1,11 @@
 import { existsSync } from "node:fs";
+import Anthropic from "@anthropic-ai/sdk";
 import { serve } from "@hono/node-server";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { createServerApp } from "./app.js";
+import { createClaudeGenerator } from "./carousel/claude.js";
+import { failInterruptedGenerations } from "./carousel/generations.js";
+import { seedThemes } from "./carousel/themes.js";
 import { loadConfig } from "./config.js";
 import { openDatabase } from "./db.js";
 import { createPlaywrightRenderer, redactEndpoint } from "./render/playwright.js";
@@ -12,11 +16,20 @@ import { createR2Client, createR2Storage } from "./storage/r2.js";
 const config = await loadConfig(process.env);
 const db = await openDatabase(config.databasePath);
 await seedTemplates(db);
+await seedThemes(db);
+await failInterruptedGenerations(db);
 const storage = config.storage.driver === "r2"
   ? createR2Storage({ bucket: config.storage.bucket, client: createR2Client(config.storage) })
   : await createLocalStorage(config.storage.dir);
 const renderer = createPlaywrightRenderer({ wsEndpoint: config.renderer.wsEndpoint });
-const app = createServerApp({ db, storage, renderer, config: { openrouterApiKey: config.openrouterApiKey } });
+// Without a key the carousel pipeline still stores offers; generating answers 503.
+const generator = config.anthropicApiKey
+  ? createClaudeGenerator({ client: new Anthropic({ apiKey: config.anthropicApiKey, timeout: 120_000 }), model: config.carouselModel })
+  : undefined;
+const app = createServerApp({
+  db, storage, renderer, generator,
+  config: { openrouterApiKey: config.openrouterApiKey, carouselModel: config.carouselModel },
+});
 
 // After `pnpm build` the same server hosts the editor; in dev, Vite does.
 if (existsSync("dist/index.html")) {
@@ -27,7 +40,8 @@ if (existsSync("dist/index.html")) {
 
 const server = serve({ fetch: app.fetch, hostname: config.host, port: config.port }, ({ address, port }) => {
   const render = config.renderer.wsEndpoint ? `remote ${redactEndpoint(config.renderer.wsEndpoint)}` : "local chromium";
-  console.log(`carousel-studio API on http://${address}:${port} (storage: ${config.storage.driver}, render: ${render})`);
+  const carousels = generator ? config.carouselModel : "off, no ANTHROPIC_API_KEY";
+  console.log(`carousel-studio API on http://${address}:${port} (storage: ${config.storage.driver}, render: ${render}, carousels: ${carousels})`);
 });
 
 let stopping = false;

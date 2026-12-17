@@ -161,3 +161,15 @@ test("a rejected Anthropic key makes the generator unavailable with a 503 that s
     return true;
   });
 });
+
+test("an answer cut off at max_tokens fails the generation instead of returning a partial plan", async () => {
+  const generator = createClaudeGenerator({
+    client: fakeAnthropic(async () => message({ stop_reason: "max_tokens", parsed_output: null })).client,
+    model: "claude-sonnet-5-5",
+  });
+  await assert.rejects(generator.generate(INPUT), (error: unknown) => {
+    assert.ok(error instanceof GenerationError, `expected a GenerationError, got ${error}`);
+    assert.match(error.message, /cut off|incomplete|too long/i);
+    return true;
+  });
+});

@@ -70,6 +70,37 @@ Uploaded fonts are stored under a generated family name (`Custom-…`); read
 large list: every variant becomes a row that `GET /api/designs` returns in full,
 and the user ends up with gallery entries rather than finished graphics.
 
+## Real-estate carousels from an offer
+An offer is one property: `POST /api/offers` with `kind` (`sale`/`rent`), `title`, `location`, `price`,
+`currency`, `area_m2`, `rooms`, `floor`, `features`, `description`, `cta`, `contact`, `photos` (upload each
+with `POST /api/uploads` first and pass the returned `/api/uploads/...` URLs in the order to offer them),
+`languages` (any of `sk`, `ru`, `pl`, `en`), `theme_design_id` (from `GET /api/themes`) and `brand_kit_id`.
+
+`POST /api/offers/{id}/generate` starts a generation in the background (202); poll
+`GET /api/generations/{id}` until `status` is `done` or `failed`. Claude picks the cover, the gallery pairs and
+the closing photo, drops weak shots and writes the texts; every language becomes its own design, listed by
+`GET /api/offers/{id}/carousels` with its caption, hashtags, alt texts per slide and quality `warnings`
+(numbers not in the offer, texts over their limit, text outside the 80 px side margin, dropped photos).
+Edit the slides through the carousel's `design_id` like any design; edit the caption, hashtags or approve with
+`PUT /api/carousels/{id}` (`{"status": "approved"}`). It needs `ANTHROPIC_API_KEY` in the server's environment
+(503 without it), at least one and at most 20 photos.
+
+### Themes
+A theme is a design marked as a template whose pages are titled `cover`, `gallery` and `cta` (case does not
+matter; only `cover` is required). A carousel is the cover, then the theme's other pages unchanged, one gallery
+page per photo pair, then the cta page. Name the objects with these fields:
+
+- text: `headline`, `subline` (meta line: deal type · location · area · rooms), `price`, `cta_title`,
+  `cta_button`, `contact`;
+- image: `cover_photo`, `left_photo` and `right_photo` (gallery), `cta_photo`, `logo` (the brand kit's first
+  logo; removed when the offer has none).
+
+Photos are cropped to their slot like CSS `object-fit: cover`, so size an image slot to the area it should
+fill. Give every text field `maxLines` and keep text at least 80 px from the left and right edges. The built-in
+«Estate» theme (1080×1350) is seeded once and never overwritten, so it can be edited in place; for a theme of
+your own, copy it with `POST /api/designs/{id}/fill` (`{"values": {}, "save": true}`) and mark the copy with
+`PUT /api/designs/{id}` (`{"is_template": true}`).
+
 ## Splitting an image into layers
 `POST /api/layers/split` with `{"url": "/api/uploads/{filename}"}` (or `{"image": "data:image/png;base64,..."}`)
 returns `{"layers": [{"url", "background"}]}`, stored as uploads. The first layer is the background with every

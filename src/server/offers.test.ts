@@ -697,3 +697,16 @@ test("approving a draft carousel stamps approved_at, moving it back to draft cle
   assert.equal(stored.status, "draft");
   assert.equal(stored.approved_at, null);
 });
+
+test("starting a generation for an offer with no photos or more than 20 answers 400 naming photos and records no generation", async (t) => {
+  const { db, json, uploadPhotos, offerFor } = await startApp(t, fakeGenerator().generator);
+
+  const empty = await offerFor(["sk"], { photos: [] });
+  const tooMany = await offerFor(["sk"], { photos: await uploadPhotos(Array.from({ length: 21 }, () => ({ width: 8, height: 10 }))) });
+
+  for (const offer of [empty, tooMany]) {
+    const refused = await json<{ error: string }>("POST", `/api/offers/${offer.id}/generate`, undefined, 400);
+    assert.match(refused.error, /photos/);
+  }
+  assert.deepEqual(await db.query("SELECT id FROM generations"), []);
+});
