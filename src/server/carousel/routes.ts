@@ -1,9 +1,13 @@
 // Carousel pipeline routes: offers, themes, generations, carousels.
 
 import { createRoute, z, type OpenAPIHono } from "@hono/zod-openapi";
+import type { Context } from "hono";
 import type { Database } from "../db.js";
+import { RendererUnavailableError } from "../render/index.js";
+import type { RenderPage } from "../render-design.js";
 import type { Storage } from "../storage/index.js";
 import { getUpload } from "../uploads.js";
+import { contentDisposition, exportCarousel, exportOffer, ExportError } from "./export.js";
 import type { CarouselGenerator, Language } from "./generator.js";
 import { MAX_PHOTOS, loadTheme, startGeneration, type GenerationRow, type Offer } from "./generations.js";
 import { isTemplateDesign, listThemes } from "./themes.js";
@@ -14,6 +18,7 @@ export interface CarouselRouteDeps {
   /** Absent when ANTHROPIC_API_KEY is not set: generating answers 503. */
   generator?: CarouselGenerator;
   model?: string;
+  renderPage: RenderPage;
 }
 
 const LANGUAGES = ["sk", "ru", "pl", "en"] as const;
@@ -23,6 +28,14 @@ const ErrorSchema = z.object({ error: z.string() });
 const error = (description: string) => ({ description, content: { "application/json": { schema: ErrorSchema } } });
 const json = <T extends z.ZodTypeAny>(schema: T, description = "OK") => ({ description, content: { "application/json": { schema } } });
 const IdParam = z.object({ id: z.string() });
+const zip = { description: "ZIP", content: { "application/zip": { schema: z.string().openapi({ format: "binary" }) } } };
+const exportErrors = {
+  404: error("Not found"),
+  409: error("Nothing approved to export"),
+  422: error("A slide cannot be rendered or stays over Instagram's 8 MB"),
+  502: error("The render failed"),
+  503: error("Renderer unavailable"),
+};
 
 export const OfferBodySchema = z.object({
   kind: z.enum(["sale", "rent"]),
@@ -113,7 +126,7 @@ export async function insertOffer(db: Database, body: z.infer<typeof OfferBodySc
   return toOffer(row!);
 }
 
-export function mountCarouselRoutes(app: OpenAPIHono, { db, storage, generator, model }: CarouselRouteDeps) {
+export function mountCarouselRoutes(app: OpenAPIHono, { db, storage, generator, model, renderPage }: CarouselRouteDeps) {
   const { query, get, run } = db;
 
   const readOffer = async (id: string) => {
@@ -308,4 +321,45 @@ export function mountCarouselRoutes(app: OpenAPIHono, { db, storage, generator, 
     if (!row) return c.json({ error: "Not found" }, 404);
     return c.json(toCarousel(row), 200);
   });
+
+  // ── Export ──────────────────────────────────────────────────────────
+
+  /** The ZIP as a download, or the error as JSON: never a partial ZIP. */
+  async function download(c: Context, build: () => Promise<{ filename: string; zip: Uint8Array }>) {
+    try {
+      const { filename, zip: bytes } = await build();
+      return new Response(bytes as Uint8Array<ArrayBuffer>, {
+        headers: {
+          "Content-Type": "application/zip",
+          "Content-Disposition": contentDisposition(filename),
+          "Cache-Control": "private, no-store",
+          "X-Content-Type-Options": "nosniff",
+        },
+      });
+    } catch (e) {
+      if (e instanceof ExportError) return c.json({ error: e.message }, e.status);
+      if (e instanceof RendererUnavailableError) return c.json({ error: e.message }, 503);
+      return c.json({ error: "Не удалось отрисовать слайды. Проверьте, что фото и шрифты карусели открываются в редакторе." }, 502);
+    }
+  }
+
+  app.openapi(createRoute({
+    method: "get",
+    path: "/api/carousels/{id}/export",
+    summary: "Download an approved carousel as a ZIP",
+    description: "slide-01.jpg … in page order (1080×1350 JPEG, sRGB, 4:4:4, each under 8 MB), caption.txt (caption, a blank line, hashtags) " +
+      "and alt-texts.txt (one `NN: text` line per slide). Named <offer slug>-<language>.zip. A draft answers 409.",
+    request: { params: IdParam },
+    responses: { 200: zip, ...exportErrors },
+  }), (c) => download(c, () => exportCarousel({ db, renderPage }, c.req.valid("param").id)));
+
+  app.openapi(createRoute({
+    method: "get",
+    path: "/api/offers/{id}/export",
+    summary: "Download an offer's approved carousels as one ZIP",
+    description: "The newest carousel of each language, if it is approved, in a folder per language (sk/, ru/, pl/, en/) with the files " +
+      "of GET /api/carousels/{id}/export. Named <offer slug>-carousels.zip. None approved answers 409.",
+    request: { params: IdParam },
+    responses: { 200: zip, ...exportErrors },
+  }), (c) => download(c, () => exportOffer({ db, renderPage }, c.req.valid("param").id)));
 }
