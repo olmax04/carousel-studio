@@ -18,6 +18,8 @@ import { roleOf } from "./themes.js";
 export const MAX_PHOTOS = 20;
 /** Long edge of the JPEG copies sent to the generator. */
 const GENERATOR_EDGE = 1024;
+/** Photos decoded and resized at the same time, to bound memory. */
+const PHOTO_CONCURRENCY = 4;
 
 export interface Offer extends OfferFacts {
   id: string;
@@ -106,6 +108,29 @@ function galleryPairs(pages: ThemePage[], photoCount: number) {
   const cta = pages.find((page) => roleOf(page.title) === "cta");
   const ctaPhoto = cta && hasImageField(cta.canvas_json, "cta_photo") ? 1 : 0;
   return Math.min(4, Math.max(0, Math.floor((photoCount - 1 - ctaPhoto) / 2)));
+}
+
+/** The slides in the order buildCarousel makes them, "gallery" standing for one page per pair. */
+function slideOrder(pages: ThemePage[]) {
+  const has = (role: string) => pages.some((page) => roleOf(page.title) === role);
+  return [
+    "cover",
+    ...pages.filter((page) => roleOf(page.title) === null).map((page) => page.title),
+    ...(has("gallery") ? ["gallery"] : []),
+    ...(has("cta") ? ["cta"] : []),
+  ];
+}
+
+async function mapLimit<T, R>(items: T[], limit: number, map: (item: T, index: number) => Promise<R>): Promise<R[]> {
+  const results: R[] = new Array(items.length);
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (next < items.length) {
+      const index = next++;
+      results[index] = await map(items[index], index);
+    }
+  }));
+  return results;
 }
 
 interface Photo {
@@ -212,7 +237,7 @@ function buildCarousel(theme: NonNullable<Awaited<ReturnType<typeof loadTheme>>>
       const name = fieldNameOf(object);
       if (name === "logo" && !logo) return [];
       let out = object;
-      if (isImage(object) && name in images) out = coverFit(object, photos[images[name]].width, photos[images[name]].height);
+      if (isImage(object) && Object.hasOwn(images, name)) out = coverFit(object, photos[images[name]].width, photos[images[name]].height);
       else if (isImage(object) && name === "logo" && logo?.size) out = containFit(object, logo.size.width, logo.size.height);
       if (Array.isArray(out.objects)) out = { ...out, objects: fit(out.objects as Node[]) };
       return [out];
@@ -237,16 +262,21 @@ function buildCarousel(theme: NonNullable<Awaited<ReturnType<typeof loadTheme>>>
     ...lengthWarnings(written, TEXT_LIMITS),
     ...safeZoneWarnings(pages.map((page) => readCanvas(page.canvas_json) as { objects: Node[] }), theme.width),
     ...(plan.dropped.length ? [{ code: "photos_dropped" as const, count: plan.dropped.length }] : []),
+    ...(texts.alt_texts.length !== pages.length
+      ? [{ code: "alt_texts_mismatch" as const, expected: pages.length, actual: texts.alt_texts.length }]
+      : []),
   ];
   return { language: texts.language, pages, texts, warnings };
 }
 
 async function runGeneration({ db, storage, generator }: GenerationDeps, offer: Offer, id: string) {
+  // Designs written so far; removed again (with their pages and carousels) if the run fails.
+  const designs: string[] = [];
   try {
     await db.run("UPDATE generations SET status = 'running' WHERE id = ?", [id]);
     const theme = await loadTheme(db, offer.theme_design_id);
     if (!theme) throw new GenerationError("The offer's theme is no longer a template with a cover page. Choose another theme.", 400);
-    const photos = await Promise.all(offer.photos.map((url, index) => readPhoto(storage, url, index)));
+    const photos = await mapLimit(offer.photos, PHOTO_CONCURRENCY, (url, index) => readPhoto(storage, url, index));
 
     const { languages } = offer;
     const plan = await generator.generate({
@@ -258,6 +288,7 @@ async function runGeneration({ db, storage, generator }: GenerationDeps, offer: 
       languages,
       photos: photos.map((photo, index) => ({ index, jpeg: photo.jpeg })),
       galleryPairs: galleryPairs(theme.pages, photos.length),
+      slides: slideOrder(theme.pages),
       limits: TEXT_LIMITS,
     });
     validatePlan(plan, photos.length, languages);
@@ -267,10 +298,14 @@ async function runGeneration({ db, storage, generator }: GenerationDeps, offer: 
     const built = languages.map((language) =>
       buildCarousel(theme, offer, plan, plan.languages.find((entry) => entry.language === language)!, photos, logo));
 
+    // The offer may have been deleted while Claude was writing: then there is nothing to write to.
+    const alive = await db.get("SELECT 1 FROM generations g JOIN offers o ON o.id = g.offer_id WHERE g.id = ?", [id]);
+    if (!alive) return;
     for (const carousel of built) {
       const designId = crypto.randomUUID();
       await db.run("INSERT INTO designs (id, name, canvas_json, width, height) VALUES (?, ?, ?, ?, ?)",
         [designId, `${offer.title} — ${carousel.language.toUpperCase()}`, carousel.pages[0].canvas_json, theme.width, theme.height]);
+      designs.push(designId);
       for (const [index, page] of carousel.pages.entries()) {
         await db.run("INSERT INTO pages (id, design_id, title, canvas_json, sort_order) VALUES (?, ?, ?, ?, ?)",
           [crypto.randomUUID(), designId, page.title, page.canvas_json, index]);
@@ -285,6 +320,9 @@ async function runGeneration({ db, storage, generator }: GenerationDeps, offer: 
     await db.run("UPDATE generations SET status = 'done', plan = ?, finished_at = datetime('now') WHERE id = ?", [JSON.stringify(plan), id]);
   } catch (error) {
     if (!(error instanceof GenerationError)) console.error(`Generation ${id} failed:`, error);
+    if (designs.length) {
+      await db.run(`DELETE FROM designs WHERE id IN (${designs.map(() => "?").join(", ")})`, designs).catch(() => {});
+    }
     const message = error instanceof GenerationError
       ? error.message
       : `The generation failed: ${error instanceof Error ? error.message.split("\n")[0] : String(error)}`;

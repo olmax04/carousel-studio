@@ -70,7 +70,7 @@ const CarouselSchema = z.object({
   caption: z.string(),
   hashtags: z.array(z.string()),
   alt_texts: z.array(z.string()).describe("One per slide, in slide order"),
-  warnings: z.array(WarningSchema).describe("Quality gates: number_not_in_offer, text_too_long, outside_safe_zone, photos_dropped"),
+  warnings: z.array(WarningSchema).describe("Quality gates: number_not_in_offer, text_too_long, outside_safe_zone, photos_dropped, alt_texts_mismatch"),
   status: z.enum(["draft", "approved"]),
   approved_at: z.string().nullable(),
   created_at: z.string(),

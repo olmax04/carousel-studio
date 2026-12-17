@@ -30,13 +30,13 @@ const PlanSchema = z.object({
     cta_button: z.string(),
     caption: z.string(),
     hashtags: z.array(z.string()),
-    alt_texts: z.array(z.string()).describe("One per slide in slide order: cover, each gallery page, CTA"),
+    alt_texts: z.array(z.string()).describe("One per slide, in the slide order given with the offer"),
   })),
 });
 
 const SYSTEM_PROMPT = `You plan Instagram carousels for a real-estate agency in Slovakia: one property, a 4:5 editorial carousel.
 
-Slides, in order: a cover (one full-bleed photo with the headline, a meta line and the price), gallery pages (two photos side by side, each shown as a tall 1:2.5 crop), and a closing call-to-action slide with one photo on its right half.
+Slide kinds: the cover (one full-bleed photo with the headline, a meta line and the price), gallery pages (two photos side by side, each shown as a tall 1:2.5 crop, one page per pair you choose), the closing call-to-action slide (one photo on its right half), and the agency's own fixed pages, which you do not fill. The order of the slides is given with each offer.
 
 Photos
 - The photos are attached in the offer's order and numbered from 0. Refer to them only by that number.
@@ -54,11 +54,18 @@ Texts, for every requested language
 - cta_title: an invitation to view the property; cta_button: a short action on a button.
 - caption: the Instagram caption: a hook line, the key facts, the features, and the call to action with the contact. Emoji are fine here, sparingly.
 - hashtags: 5 to 12, in the language of the caption, each starting with #.
-- alt_texts: one plain description per slide, in slide order, for screen readers.
+- alt_texts: one plain description per slide, in the slide order given with the offer, for screen readers: exactly one per slide, with one gallery entry per pair you chose.
 - Respect the character limits given with the offer.`;
 
-function offerText({ offer, languages, photos, galleryPairs, limits }: GenerationInput) {
+function slideText(slides: string[]) {
+  const named = slides.map((slide) =>
+    slide === "cover" ? "the cover" : slide === "gallery" ? "the gallery pages (one per pair)" : slide === "cta" ? "the call-to-action slide" : `the agency's fixed page "${slide}"`);
+  return `Slides, in order: ${named.join(", then ")}.`;
+}
+
+function offerText({ offer, languages, photos, galleryPairs, slides, limits }: GenerationInput) {
   return [
+    ...(slides ? [slideText(slides)] : []),
     `Offer: ${offer.title}`,
     JSON.stringify(offer, null, 2),
     `${photos.length} photos are attached, numbered 0 to ${photos.length - 1}.`,
@@ -85,12 +92,14 @@ function generationError(error: unknown): GenerationError {
 export function createClaudeGenerator({ client, model }: ClaudeGeneratorOptions): CarouselGenerator {
   return {
     async generate(input) {
+      const format = betaZodOutputFormat(PlanSchema);
       let response;
       try {
-        response = await client.beta.messages.parse({
+        response = await client.beta.messages.create({
           model,
           max_tokens: 16000,
-          betas: ["server-side-fallback-2026-07-01"],
+          // Structured outputs is the header messages.parse() would add.
+          betas: ["server-side-fallback-2026-07-01", "structured-outputs-2025-12-15"],
           // On a refusal, the API retries on the model's default fallback.
           fallbacks: "default",
           system: [{ type: "text", text: SYSTEM_PROMPT, cache_control: { type: "ephemeral" } }],
@@ -104,15 +113,23 @@ export function createClaudeGenerator({ client, model }: ClaudeGeneratorOptions)
               { type: "text" as const, text: offerText(input) },
             ],
           }],
-          output_config: { effort: "medium", format: betaZodOutputFormat(PlanSchema) },
+          output_config: { effort: "medium", format },
         });
       } catch (error) {
         throw generationError(error);
       }
       if (response.stop_reason === "refusal") throw new GenerationError("Claude declined to write this carousel. Check the offer's texts and photos.", 502);
       if (response.stop_reason === "max_tokens") throw new GenerationError("Claude's plan was cut off before it was complete. Try again.", 502);
-      if (!response.parsed_output) throw new GenerationError("Claude's answer was not a usable carousel plan. Try again.", 502);
-      return response.parsed_output as Plan;
+      // After a server-side fallback the content holds the declined model's partial text, a fallback
+      // block, then the fallback model's answer: the plan is the last text after the last fallback block.
+      const blocks = response.content;
+      const answer = blocks.slice(blocks.findLastIndex((block) => block.type === "fallback") + 1).findLast((block) => block.type === "text");
+      try {
+        if (answer?.type !== "text") throw new Error("no text");
+        return format.parse(answer.text) as Plan;
+      } catch {
+        throw new GenerationError("Claude's answer was not a usable carousel plan. Try again.", 502);
+      }
     },
   };
 }

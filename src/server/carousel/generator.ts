@@ -52,6 +52,12 @@ export interface GenerationInput {
   photos: { index: number; jpeg: Uint8Array }[];
   /** Number of gallery pairs the theme asks for. */
   galleryPairs: number;
+  /**
+   * The carousel's slides in order as they will be built: "cover", the titles of the theme's
+   * extra pages, "gallery" (repeated once per pair in the plan) and "cta" when the theme has one.
+   * `alt_texts` follow this order.
+   */
+  slides?: string[];
   /** Character limit per text field. */
   limits: Record<TextField, number>;
 }

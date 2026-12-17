@@ -24,7 +24,7 @@ const storage = config.storage.driver === "r2"
 const renderer = createPlaywrightRenderer({ wsEndpoint: config.renderer.wsEndpoint });
 // Without a key the carousel pipeline still stores offers; generating answers 503.
 const generator = config.anthropicApiKey
-  ? createClaudeGenerator({ client: new Anthropic({ apiKey: config.anthropicApiKey, timeout: 120_000 }), model: config.carouselModel })
+  ? createClaudeGenerator({ client: new Anthropic({ apiKey: config.anthropicApiKey, timeout: 600_000, maxRetries: 1 }), model: config.carouselModel })
   : undefined;
 const app = createServerApp({
   db, storage, renderer, generator,

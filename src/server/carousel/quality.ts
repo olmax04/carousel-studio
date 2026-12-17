@@ -6,7 +6,8 @@ export type Warning =
   | { code: "number_not_in_offer"; field: TextField; value: string }
   | { code: "text_too_long"; field: TextField; length: number; limit: number }
   | { code: "outside_safe_zone"; page: number; layerId: string }
-  | { code: "photos_dropped"; count: number };
+  | { code: "photos_dropped"; count: number }
+  | { code: "alt_texts_mismatch"; expected: number; actual: number };
 
 /** The offer numbers a text may quote. */
 export interface NumberFacts {

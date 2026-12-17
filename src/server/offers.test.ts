@@ -710,3 +710,87 @@ test("starting a generation for an offer with no photos or more than 20 answers 
   }
   assert.deepEqual(await db.query("SELECT id FROM generations"), []);
 });
+
+// ── Writing carousels safely ────────────────────────────────────────────
+
+test("an offer deleted while its generation waits for the generator leaves no designs or carousels behind", async (t) => {
+  let release!: () => void;
+  let asked!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  const generating = new Promise<void>((resolve) => { asked = resolve; });
+  const generator: CarouselGenerator = {
+    async generate() {
+      asked();
+      await gate;
+      return plan(["sk"]);
+    },
+  };
+  const { db, json, offerFor, generate } = await startApp(t, generator);
+  const offer = await offerFor(["sk"]);
+  const designsBefore = (await db.query("SELECT id FROM designs")).length;
+
+  await generate(offer.id);
+  await generating;
+  await json("DELETE", `/api/offers/${offer.id}`);
+  release();
+  await new Promise((resolve) => setTimeout(resolve, 200));
+
+  assert.equal((await db.query("SELECT id FROM designs")).length, designsBefore, "no design was written for the deleted offer");
+  assert.deepEqual(await db.query("SELECT id FROM carousels"), []);
+  assert.deepEqual(await db.query("SELECT id FROM generations"), []);
+});
+
+test("a failure while writing the second language's carousel removes the design already written for the first and fails the generation", async (t) => {
+  const { db, offerFor, generate, settle, carouselsOf } = await startApp(t, fakeGenerator(plan(["sk", "ru"])).generator);
+  const offer = await offerFor(["sk", "ru"]);
+  await db.run("CREATE TRIGGER fail_ru BEFORE INSERT ON carousels WHEN NEW.language = 'ru' BEGIN SELECT RAISE(ABORT, 'disk full'); END");
+  const designsBefore = (await db.query("SELECT id FROM designs")).length;
+
+  const generation = await settle((await generate(offer.id)).id);
+
+  assert.equal(generation.status, "failed");
+  assert.match(generation.error ?? "", /disk full/);
+  assert.deepEqual(generation.carousel_ids, []);
+  assert.deepEqual(await carouselsOf(offer.id), []);
+  assert.equal((await db.query("SELECT id FROM designs")).length, designsBefore, "the sk design was removed again");
+});
+
+test("a theme with an extra page and no cta page builds cover, extra page and gallery pages, tells the generator that slide order, and flags alt texts that do not match the slides", async (t) => {
+  const about = { objects: [text("about", "about_text", 80, 200, 920, 40, 2)] };
+  const { generator, inputs } = fakeGenerator(
+    plan(["sk"], { cta_photo: null }),
+    plan(["sk"], { cta_photo: null }, { alt_texts: ["only one"] }),
+  );
+  const { offerFor, createTheme, generate, settle, carouselsOf, pagesOf } = await startApp(t, generator);
+  const theme_design_id = await createTheme("No CTA", [{ title: "Cover", canvas: COVER }, { title: "About", canvas: about }, { title: "Gallery", canvas: GALLERY }]);
+  const offer = await offerFor(["sk"], { theme_design_id });
+
+  assert.equal((await settle((await generate(offer.id)).id)).status, "done");
+  assert.deepEqual(inputs[0].slides, ["cover", "About", "gallery"]);
+  const [first] = await carouselsOf(offer.id);
+  const { design, pages } = await pagesOf(first.design_id);
+  assert.deepEqual(design.pages.map((page) => page.title), ["Cover", "About", "Gallery", "Gallery"]);
+  assert.equal(byField(pages[1], "about_text").length, 1, "the extra page is copied as it is");
+  assert.equal(first.alt_texts.length, pages.length);
+  assert.equal(first.warnings.some((warning) => warning.code === "alt_texts_mismatch"), false);
+
+  assert.equal((await settle((await generate(offer.id)).id)).status, "done", "a mismatch only warns");
+  const [newest] = await carouselsOf(offer.id);
+  const mismatch = newest.warnings.find((warning) => warning.code === "alt_texts_mismatch");
+  assert.ok(mismatch, "the alt text count that does not match the slides is flagged");
+  assert.equal(mismatch.expected, 4);
+  assert.equal(mismatch.actual, 1);
+});
+
+test("an image field named like an Object property (constructor) is left alone instead of breaking the build", async (t) => {
+  const odd = { objects: [...COVER.objects, { type: "Image", layerId: "odd", fieldName: "constructor", src: PLACEHOLDER, left: 0, top: 0, width: 10, height: 10, scaleX: 1, scaleY: 1 }] };
+  const { offerFor, createTheme, generate, settle, carouselsOf, pagesOf } = await startApp(t, fakeGenerator(plan(["sk"])).generator);
+  const theme_design_id = await createTheme("Odd field", [{ title: "Cover", canvas: odd }, { title: "Gallery", canvas: GALLERY }, { title: "CTA", canvas: CTA }]);
+  const offer = await offerFor(["sk"], { theme_design_id });
+
+  const generation = await settle((await generate(offer.id)).id);
+  assert.equal(generation.status, "done", generation.error ?? "");
+  const [carousel] = await carouselsOf(offer.id);
+  const { pages } = await pagesOf(carousel.design_id);
+  assert.equal(only(pages[0], "constructor").src, PLACEHOLDER);
+});

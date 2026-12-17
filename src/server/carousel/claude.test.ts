@@ -173,3 +173,33 @@ test("an answer cut off at max_tokens fails the generation instead of returning 
     return true;
   });
 });
+
+test("an answer cut off at max_tokens in the middle of the JSON fails as cut off, not as a parse error", async () => {
+  const truncated = JSON.stringify(PLAN).slice(0, 80);
+  const generator = createClaudeGenerator({
+    client: fakeAnthropic(async () => message({ stop_reason: "max_tokens", content: [{ type: "text", text: truncated }], parsed_output: null })).client,
+    model: "claude-sonnet-5-5",
+  });
+  await assert.rejects(generator.generate(INPUT), (error: unknown) => {
+    assert.ok(error instanceof GenerationError, `expected a GenerationError, got ${error}`);
+    assert.match(error.message, /cut off/i);
+    return true;
+  });
+});
+
+test("after a server-side fallback the plan is read from the text that follows the last fallback block", async () => {
+  const { calls, client } = fakeAnthropic(async () => message({
+    content: [
+      { type: "text", text: "I can't help with" },
+      { type: "fallback", from: { model: "claude-sonnet-5-5" }, to: { model: "claude-fallback" }, trigger: { type: "refusal" } },
+      { type: "text", text: JSON.stringify(PLAN) },
+    ],
+    // What the SDK's parse() would report: the first text block, the refused one.
+    parsed_output: null,
+  }));
+  const generator = createClaudeGenerator({ client, model: "claude-sonnet-5-5" });
+
+  assert.deepEqual(await generator.generate(INPUT), PLAN);
+  assert.equal(calls[0].method, "beta.messages.create");
+  assert.ok((calls[0].params.betas as string[]).includes("structured-outputs-2025-12-15"), "the structured outputs beta is sent");
+});

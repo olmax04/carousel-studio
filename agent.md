@@ -80,7 +80,8 @@ with `POST /api/uploads` first and pass the returned `/api/uploads/...` URLs in 
 `GET /api/generations/{id}` until `status` is `done` or `failed`. Claude picks the cover, the gallery pairs and
 the closing photo, drops weak shots and writes the texts; every language becomes its own design, listed by
 `GET /api/offers/{id}/carousels` with its caption, hashtags, alt texts per slide and quality `warnings`
-(numbers not in the offer, texts over their limit, text outside the 80 px side margin, dropped photos).
+(numbers not in the offer, texts over their limit, text outside the 80 px side margin, dropped photos,
+alt texts that do not match the slides).
 Edit the slides through the carousel's `design_id` like any design; edit the caption, hashtags or approve with
 `PUT /api/carousels/{id}` (`{"status": "approved"}`). It needs `ANTHROPIC_API_KEY` in the server's environment
 (503 without it), at least one and at most 20 photos.
