@@ -198,9 +198,7 @@ export function renderSavedDesign({ db, storage, renderer }: { db: Database; sto
       });
     } catch (error) {
       if (error instanceof RenderInputError) return c.json({ error: error.message }, 422);
-      if (error instanceof RendererUnavailableError) {
-        return c.json({ error: "Server rendering is unavailable. Install Chromium with: pnpm exec playwright install chromium" }, 503);
-      }
+      if (error instanceof RendererUnavailableError) return c.json({ error: error.message }, 503);
       return c.json({ error: "Could not render this design. Check that its images and fonts load in the editor." }, 502);
     }
   };

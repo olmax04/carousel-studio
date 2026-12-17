@@ -11,6 +11,7 @@ export interface Config {
   port: number;
   databasePath: string;
   storage: StorageConfig;
+  renderer: { wsEndpoint?: string };
   openrouterApiKey?: string;
 }
 
@@ -31,6 +32,13 @@ function storageConfig(env: Env): StorageConfig {
   };
 }
 
+function wsEndpoint(env: Env) {
+  const value = env.PLAYWRIGHT_WS_ENDPOINT;
+  if (!value) return undefined;
+  if (!["ws:", "wss:"].includes(URL.parse(value)?.protocol ?? "")) throw new Error(`PLAYWRIGHT_WS_ENDPOINT must be a ws:// or wss:// address, got ${JSON.stringify(value)}.`);
+  return value;
+}
+
 export async function loadConfig(env: Env): Promise<Config> {
   const port = Number(env.PORT || 8787);
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error(`PORT must be a TCP port, got ${JSON.stringify(env.PORT)}.`);
@@ -40,6 +48,8 @@ export async function loadConfig(env: Env): Promise<Config> {
     port,
     databasePath: env.DATABASE_PATH || "./data.db",
     storage: storageConfig(env),
+    // Unset: Chromium is launched locally. Set: a `playwright run-server` to connect to.
+    renderer: { wsEndpoint: wsEndpoint(env) },
     openrouterApiKey: env.OPENROUTER_API_KEY || undefined,
   };
 }

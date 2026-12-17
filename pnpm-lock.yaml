@@ -70,7 +70,7 @@ importers:
         specifier: ^0.575.0
         version: 0.575.0(preact@10.29.1)
       playwright:
-        specifier: ^1.66.0
+        specifier: 1.66.0
         version: 1.66.0
       preact:
         specifier: ^10.25.0

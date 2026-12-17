@@ -31,3 +31,23 @@ test("the r2 storage driver refuses to start without its credentials and names w
   await assert.rejects(async () => loadConfig({ STORAGE_DRIVER: "dropbox" }), /STORAGE_DRIVER/);
   await assert.doesNotReject(async () => loadConfig({ STORAGE_DRIVER: "r2", ...R2 }));
 });
+
+async function rendererConfig(env: Record<string, string>) {
+  const config = await loadConfig(env);
+  assert.ok(config.renderer, "config has a renderer section");
+  return config.renderer;
+}
+
+test("without PLAYWRIGHT_WS_ENDPOINT, or with it left empty, the renderer has no remote endpoint", async () => {
+  assert.equal((await rendererConfig({})).wsEndpoint, undefined);
+  assert.equal((await rendererConfig({ PLAYWRIGHT_WS_ENDPOINT: "" })).wsEndpoint, undefined);
+});
+
+test("PLAYWRIGHT_WS_ENDPOINT takes a ws: or wss: address as is and refuses anything else by name", async () => {
+  assert.equal((await rendererConfig({ PLAYWRIGHT_WS_ENDPOINT: "ws://renderer:3000/" })).wsEndpoint, "ws://renderer:3000/");
+  assert.equal((await rendererConfig({ PLAYWRIGHT_WS_ENDPOINT: "wss://render.example.com/" })).wsEndpoint, "wss://render.example.com/");
+
+  for (const value of ["http://renderer:3000", "renderer:3000", "not a url"]) {
+    await assert.rejects(async () => loadConfig({ PLAYWRIGHT_WS_ENDPOINT: value }), /PLAYWRIGHT_WS_ENDPOINT/, `refuses ${JSON.stringify(value)}`);
+  }
+});

@@ -59,10 +59,10 @@ on a phone screen. Exports are assembled in the browser, so nothing leaves the m
 Нужен Docker с Compose (Docker Desktop). Из корня репозитория:
 
 ```bash
-docker compose up -d --build   # собрать образ и поднять приложение в фоне
+docker compose up -d --build   # собрать образы и поднять приложение в фоне
 ```
 
-Редактор и API — на `http://localhost:8787` (один контейнер, production-сборка, Chromium для серверного рендера уже внутри). Контейнер перезапускается сам, пока его не остановить.
+Редактор и API — на `http://localhost:8787` (production-сборка). Поднимаются два контейнера: `app` (сервер и редактор) и `renderer` (headless Chromium под `playwright run-server`, рендер PNG). `app` подключается к `renderer` по WebSocket (`PLAYWRIGHT_WS_ENDPOINT=ws://renderer:3000/`) через внутреннюю сеть `render`: у `renderer` нет опубликованных портов и нет выхода в интернет. Если `renderer` остановлен, рендер отвечает 503, остальное работает; после `docker compose start renderer` рендер снова доступен без перезапуска `app`. Контейнеры перезапускаются сами, пока их не остановить.
 
 ```bash
 docker compose ps               # статус, включая healthcheck
@@ -71,7 +71,7 @@ docker compose down             # остановить; данные остаю�
 docker compose down -v          # остановить и стереть все данные
 ```
 
-Дизайны (SQLite) и загрузки лежат в Docker-томе `data` (внутри контейнера — `/data`), поэтому переживают перезапуск и пересборку. Ключи из `.env` (если файл есть) подхватываются автоматически; `HOST`, `PORT`, `DATABASE_PATH` и `UPLOADS_DIR` задаёт `compose.yaml`. Порт открыт только на `127.0.0.1` хоста.
+Дизайны (SQLite) и загрузки лежат в Docker-томе `data` (внутри контейнера — `/data`), поэтому переживают перезапуск и пересборку. Ключи из `.env` (если файл есть) подхватываются автоматически; `HOST`, `PORT`, `DATABASE_PATH`, `UPLOADS_DIR` и `PLAYWRIGHT_WS_ENDPOINT` задаёт `compose.yaml`. Порт открыт только на `127.0.0.1` хоста.
 
 ### Локально без Docker
 
@@ -79,7 +79,7 @@ docker compose down -v          # остановить и стереть все 
 
 ```bash
 pnpm install
-pnpm exec playwright install chromium   # для серверного рендера PNG
+pnpm exec playwright install chromium   # для серверного рендера PNG (без PLAYWRIGHT_WS_ENDPOINT Chromium запускается локально)
 cp .env.example .env                    # необязательно: все ключи имеют значения по умолчанию
 pnpm dev
 ```
@@ -166,7 +166,7 @@ src/
     config.ts   — Environment settings (.env.example)
     db.ts       — SQLite (node:sqlite): schema on start, query/get/run
     storage/    — Uploads storage: local folder or Cloudflare R2
-    render/     — PNG renderer: headless Chromium via Playwright
+    render/     — PNG renderer: headless Chromium via Playwright (local launch, or a remote `playwright run-server` from PLAYWRIGHT_WS_ENDPOINT)
     render-design.ts — GET /api/designs/:id/render
     fields.ts   — Template fields: read the fill schema, substitute values
     uploads.ts  — Image, font and element uploads in storage
