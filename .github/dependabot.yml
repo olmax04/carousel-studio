@@ -5,6 +5,9 @@ updates:
     schedule:
       interval: weekly
     target-branch: dev
+    # Must match the renderer image tag in compose.yaml: bumped by hand, together.
+    ignore:
+      - dependency-name: playwright
     groups:
       minor-and-patch:
         update-types: [minor, patch]

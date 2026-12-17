@@ -1,20 +1,31 @@
-import { chromium, type Browser } from "playwright";
+import { chromium, type Browser, type BrowserType } from "playwright";
 import { RendererUnavailableError, type Renderer } from "./index.js";
 
-// One headless Chromium for the whole server, started on the first render.
-// Every render gets its own context, so pages share no state.
-export function createPlaywrightRenderer(): Renderer {
+export interface PlaywrightRendererOptions {
+  /** A `playwright run-server` to connect to; without it Chromium is launched locally. */
+  wsEndpoint?: string;
+  browserType?: Pick<BrowserType, "launch" | "connect">;
+}
+
+const CONNECT_TIMEOUT_MS = 10_000;
+
+// One headless Chromium for the whole server, started (or connected to) on the
+// first render. Every render gets its own context, so pages share no state.
+export function createPlaywrightRenderer({ wsEndpoint, browserType = chromium }: PlaywrightRendererOptions = {}): Renderer {
   let browser: Promise<Browser> | undefined;
 
-  function launch() {
-    browser ??= chromium.launch().then(
+  function start() {
+    browser ??= (wsEndpoint ? browserType.connect(wsEndpoint, { timeout: CONNECT_TIMEOUT_MS }) : browserType.launch()).then(
       (started) => {
         started.on("disconnected", () => { browser = undefined; });
         return started;
       },
       (error: Error) => {
         browser = undefined;
-        throw new RendererUnavailableError(`Headless Chromium could not start: ${error.message.split("\n")[0]}`);
+        const reason = error.message.split("\n")[0];
+        throw new RendererUnavailableError(wsEndpoint
+          ? `Remote renderer at ${wsEndpoint} could not be reached: ${reason}`
+          : `Headless Chromium could not start: ${reason}`);
       },
     );
     return browser;
@@ -22,7 +33,7 @@ export function createPlaywrightRenderer(): Renderer {
 
   return {
     async render(html, { width, height, selector }) {
-      const context = await (await launch()).newContext({ viewport: { width, height }, deviceScaleFactor: 1 });
+      const context = await (await start()).newContext({ viewport: { width, height }, deviceScaleFactor: 1 });
       try {
         const page = await context.newPage();
         await page.setContent(html);

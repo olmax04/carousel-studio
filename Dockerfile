@@ -8,12 +8,10 @@ COPY . .
 RUN pnpm build && pnpm prune --prod --ignore-scripts
 
 FROM node:24-bookworm-slim
-ENV NODE_ENV=production PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
+ENV NODE_ENV=production
 WORKDIR /app
 COPY --from=build /app/node_modules ./node_modules
-RUN node node_modules/playwright/cli.js install --with-deps --only-shell chromium \
-  && rm -rf /var/lib/apt/lists/* \
-  && mkdir -p /data && chown node:node /data
+RUN mkdir -p /data && chown node:node /data
 COPY --from=build /app/package.json /app/schema.sql ./
 COPY --from=build /app/dist ./dist
 COPY --from=build /app/dist-server ./dist-server
