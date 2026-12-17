@@ -55,6 +55,7 @@ export function countLine(shown: number, total: number, query: string): string {
 export function importErrorText(status: number, message: string): string {
   if (status === 404) return "Этого объекта больше нет в VIDORO. Обновите список.";
   if (status === 409) return "Этот объект уже импортируется. Дождитесь окончания.";
+  if (status === 410) return "Оффер удалили во время импорта — импортируйте заново.";
   if (status === 502) return "VIDORO не ответил. Попробуйте ещё раз.";
   if (status === 503) return "VIDORO не подключён: задайте VIDORO_API_URL в .env и перезапустите сервер.";
   return `Не удалось импортировать: ${message}`;

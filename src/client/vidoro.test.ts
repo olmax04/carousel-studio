@@ -50,6 +50,8 @@ test("the count line says how many objects match and asks to narrow the search w
 test("an import error names what to do for each status the server answers, and passes other messages through", () => {
   assert.match(importErrorText(409, "LKV is already being imported."), /уже импортируется/);
   assert.match(importErrorText(404, "VIDORO has no object LKV."), /больше нет в VIDORO/);
+  assert.equal(importErrorText(410, "The imported offer was deleted during the import. Import it again."),
+    "Оффер удалили во время импорта — импортируйте заново.");
   assert.match(importErrorText(502, "VIDORO answered HTTP 500."), /не ответил/);
   assert.match(importErrorText(503, "VIDORO is not configured"), /VIDORO_API_URL/);
   assert.equal(importErrorText(400, "theme_design_id: the theme must be a template design (GET /api/themes)."),

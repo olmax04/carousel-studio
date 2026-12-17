@@ -112,9 +112,9 @@ export function OfferPage({ offerId, navigate }: { offerId: string | null; navig
   }, [dirty]);
 
   /** Leaving the page asks first while there are unsaved changes. */
+  const canLeave = () => !dirtyRef.current || window.confirm("Изменения в оффере не сохранены. Уйти со страницы без сохранения?");
   const leave = (to: string) => {
-    if (dirtyRef.current && !window.confirm("Изменения в оффере не сохранены. Уйти со страницы без сохранения?")) return;
-    navigate(to);
+    if (canLeave()) navigate(to);
   };
 
   const set = <K extends OfferField>(field: K, value: OfferFormState[K]) => {
@@ -185,7 +185,7 @@ export function OfferPage({ offerId, navigate }: { offerId: string | null; navig
           ) : (
             dirty && <span class="text-fine text-muted">Есть несохранённые изменения</span>
           )}
-          {!offerId && <VidoroButton navigate={leave} />}
+          {!offerId && <VidoroButton navigate={navigate} canLeave={canLeave} />}
           <button
             type="submit"
             form="offer-form"

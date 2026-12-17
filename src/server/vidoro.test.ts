@@ -617,3 +617,75 @@ test("importing an object while its import is still downloading photos answers 4
   assert.equal(again.offer.id, done.offer.id);
   assert.equal((await json<Offer[]>("GET", "/api/offers")).length, 2);
 });
+
+// ── Incomplete downloads ────────────────────────────────────────────────
+
+test("photos that failed on the first import are downloaded by the next import of the same VIDORO list", async (t) => {
+  const sources = photoUrls("LKV", 5);
+  const vidoro = fakeVidoro({ ...LKV, photos: sources });
+  vidoro.failing.add(sources[2]);
+  const { importObject, assertPhotosFrom } = await startApp(t, vidoro.client);
+  const first = await importObject("LKV", 201);
+  assert.equal(first.photos_failed, 1);
+
+  vidoro.failing.clear();
+  vidoro.photoCalls.length = 0;
+  const again = await importObject("LKV", 200);
+
+  assert.equal(again.offer.id, first.offer.id);
+  assert.equal(again.photos_failed, 0);
+  assert.ok(vidoro.photoCalls.includes(sources[2]), "the failed photo is asked for again");
+  await assertPhotosFrom(again.offer, sources, vidoro.jpeg);
+
+  // Complete now: a third import downloads nothing.
+  vidoro.photoCalls.length = 0;
+  await importObject("LKV", 200);
+  assert.deepEqual(vidoro.photoCalls, []);
+});
+
+test("when VIDORO's photos changed but none of the new ones downloads, the offer keeps its photos and the next import tries again", async (t) => {
+  const vidoro = fakeVidoro({ ...LKV, photos: photoUrls("LKV", 5) });
+  const { importObject, assertPhotosFrom } = await startApp(t, vidoro.client);
+  const first = await importObject("LKV", 201);
+
+  const changed = photoUrls("LKV", 4, "v2");
+  vidoro.update("LKV", { photos: changed });
+  for (const url of changed) vidoro.failing.add(url);
+  const failed = await importObject("LKV", 200);
+
+  assert.equal(failed.photos_failed, 4);
+  assert.deepEqual(failed.offer.photos, first.offer.photos, "the old photos stay");
+
+  vidoro.failing.clear();
+  vidoro.photoCalls.length = 0;
+  const retried = await importObject("LKV", 200);
+  assert.deepEqual([...vidoro.photoCalls].sort(), [...changed].sort());
+  await assertPhotosFrom(retried.offer, changed, vidoro.jpeg);
+});
+
+test("an offer deleted while its re-import downloads photos answers 410, not 409", { timeout: 30_000 }, async (t) => {
+  const vidoro = fakeVidoro({ ...LKV, photos: photoUrls("LKV", 3) });
+  const { call, json, importPath, importObject } = await startApp(t, vidoro.client);
+  const first = await importObject("LKV", 201);
+
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  let started!: () => void;
+  const downloading = new Promise<void>((resolve) => { started = resolve; });
+  vidoro.beforePhoto = async () => {
+    started();
+    await gate;
+  };
+  vidoro.update("LKV", { photos: photoUrls("LKV", 3, "v2") });
+
+  const again = call("POST", importPath("LKV"));
+  await downloading;
+  await json("DELETE", `/api/offers/${first.offer.id}`);
+  release();
+
+  const res = await again;
+  const text = await res.text();
+  assert.equal(res.status, 410, text);
+  assert.equal(typeof (JSON.parse(text) as { error: string }).error, "string");
+  assert.deepEqual(await json("GET", "/api/offers"), []);
+});

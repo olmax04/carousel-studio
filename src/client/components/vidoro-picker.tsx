@@ -20,12 +20,15 @@ const FOCUSABLE = "a[href], button:not(:disabled), input:not(:disabled), select:
 const photoNote = (count: number) =>
   count === 0 ? "без фото" : count > IMPORTED_PHOTOS ? `${count} фото, импортируются первые ${IMPORTED_PHOTOS}` : `${count} фото`;
 
-/** «Выбрать из VIDORO»: opens the picker; an import opens the offer it became. */
-export function VidoroButton({ navigate }: { navigate: (to: string) => void }) {
+/**
+ * «Выбрать из VIDORO»: opens the picker; an import opens the offer it became.
+ * canLeave is asked before the picker opens, since an import leaves the current page.
+ */
+export function VidoroButton({ navigate, canLeave }: { navigate: (to: string) => void; canLeave?: () => boolean }) {
   const [open, setOpen] = useState(false);
   return (
     <>
-      <button type="button" class="btn btn-secondary" aria-label="Выбрать из VIDORO" onClick={() => setOpen(true)}>
+      <button type="button" class="btn btn-secondary" aria-label="Выбрать из VIDORO" onClick={() => { if (!canLeave || canLeave()) setOpen(true); }}>
         <Import size={16} />
         <span><span class="max-sm:hidden">Выбрать из </span>VIDORO</span>
       </button>
@@ -44,6 +47,7 @@ function VidoroPicker({ navigate, onClose }: { navigate: (to: string) => void; o
   const [importError, setImportError] = useState<string | null>(null);
   const panel = useRef<HTMLDivElement>(null);
   const searchInput = useRef<HTMLInputElement>(null);
+  const closeButton = useRef<HTMLButtonElement>(null);
   const firstLoad = useRef(true);
 
   useEffect(() => {
@@ -82,29 +86,39 @@ function VidoroPicker({ navigate, onClose }: { navigate: (to: string) => void; o
     };
   }, [query, attempt]);
 
+  // The search field is gone when VIDORO is not configured: focus stays in the dialog.
+  useEffect(() => {
+    if (listing.state === "off") closeButton.current?.focus();
+  }, [listing.state]);
+
   const close = () => {
     if (!importing) onClose();
   };
 
-  const onKeyDown = (e: KeyboardEvent) => {
-    if (e.key === "Escape") {
-      e.stopPropagation();
-      close();
-      return;
-    }
-    if (e.key !== "Tab" || !panel.current) return;
-    const focusable = [...panel.current.querySelectorAll<HTMLElement>(FOCUSABLE)];
-    if (focusable.length === 0) return;
-    const first = focusable[0];
-    const last = focusable[focusable.length - 1];
-    if (e.shiftKey && document.activeElement === first) {
-      e.preventDefault();
-      last.focus();
-    } else if (!e.shiftKey && document.activeElement === last) {
-      e.preventDefault();
-      first.focus();
-    }
-  };
+  // On the document, not the panel: focus can fall out of it when a focused control unmounts or is disabled.
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        if (!importing) onClose();
+        return;
+      }
+      if (e.key !== "Tab" || !panel.current) return;
+      const focusable = [...panel.current.querySelectorAll<HTMLElement>(FOCUSABLE)];
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      const inside = panel.current.contains(document.activeElement);
+      if (!first) {
+        e.preventDefault();
+        panel.current.focus();
+      } else if (!inside || document.activeElement === (e.shiftKey ? first : last)) {
+        e.preventDefault();
+        (e.shiftKey ? last : first).focus();
+      }
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [importing, onClose]);
 
   const importObject = async (item: VidoroSummary) => {
     setImporting(item.id);
@@ -118,6 +132,8 @@ function VidoroPicker({ navigate, onClose }: { navigate: (to: string) => void; o
     } catch (e) {
       setImportError(e instanceof ApiError ? importErrorText(e.status, e.message) : `Не удалось импортировать: ${(e as Error).message}`);
       setImporting(null);
+      // What was imported may have changed: the list shows it again.
+      setAttempt((n) => n + 1);
     }
   };
 
@@ -138,12 +154,12 @@ function VidoroPicker({ navigate, onClose }: { navigate: (to: string) => void; o
         role="dialog"
         aria-modal="true"
         aria-labelledby="vidoro-picker-title"
-        class="bg-surface rounded-lg shadow-float w-full max-w-[44rem] max-h-[min(44rem,calc(100dvh-2rem))] flex flex-col overflow-hidden"
-        onKeyDown={onKeyDown}
+        tabIndex={-1}
+        class="bg-surface rounded-lg shadow-float w-full max-w-[44rem] max-h-[min(44rem,calc(100dvh-2rem))] flex flex-col overflow-hidden outline-none"
       >
         <div class="flex items-center justify-between gap-3 h-12 shrink-0 px-4 border-b border-border">
           <h2 id="vidoro-picker-title" class="text-heading-2 text-foreground m-0">Объект из VIDORO</h2>
-          <button type="button" class="btn btn-ghost btn-icon -mr-1.5" aria-label="Закрыть" disabled={!!importing} onClick={close}>
+          <button ref={closeButton} type="button" class="btn btn-ghost btn-icon -mr-1.5" aria-label="Закрыть" disabled={!!importing} onClick={close}>
             <X size={16} />
           </button>
         </div>

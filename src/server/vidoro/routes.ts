@@ -132,7 +132,7 @@ export function mountVidoroRoutes(app: OpenAPIHono, { db, storage, vidoro }: Vid
     summary: "Import a VIDORO object as an offer, or refresh the offer it was imported as",
     description: `A new offer gets the object's fields, its first ${MAX_PHOTOS} photos as uploads, the theme given (default: the one named Estate, ` +
       "else the newest) and the languages given (default: all four). Importing again updates only the fields VIDORO knows; the photos are " +
-      "downloaded again only when VIDORO's list changed, and the theme and languages change only when given.",
+      "downloaded again only when VIDORO's list changed or the last download was incomplete, and the theme and languages change only when given.",
     request: {
       params: z.object({ id: z.string() }),
       body: { content: { "application/json": { schema: ImportBodySchema } } },
@@ -143,6 +143,7 @@ export function mountVidoroRoutes(app: OpenAPIHono, { db, storage, vidoro }: Vid
       400: error("Invalid theme or languages, or no theme exists"),
       404: error("VIDORO does not know the id"),
       409: error("This object is already being imported"),
+      410: error("The imported offer was deleted while the import ran"),
       502: error("VIDORO is unreachable or answered something unusable"),
       503: error("VIDORO_API_URL is not set"),
     },
@@ -173,17 +174,20 @@ export function mountVidoroRoutes(app: OpenAPIHono, { db, storage, vidoro }: Vid
       if (existing) {
         const unchanged = sameList(sources, parseList(existing.source_photos));
         const downloaded = unchanged ? null : await downloadPhotos(vidoro, source, sources);
+        // Not one photo came down although VIDORO has some: keep the offer's photos rather than empty them.
+        const photos = downloaded && (downloaded.photos.length > 0 || sources.length === 0) ? downloaded.photos : null;
         const row = await db.get<OfferRow>(
           `UPDATE offers SET kind = ?, title = ?, location = ?, price = ?, currency = ?, area_m2 = ?, rooms = ?, features = ?, description = ?,
            photos = COALESCE(?, photos), languages = COALESCE(?, languages), theme_design_id = COALESCE(?, theme_design_id), updated_at = datetime('now')
            WHERE id = ? RETURNING *`,
           [fields.kind, fields.title, fields.location, fields.price, fields.currency, fields.area_m2, fields.rooms, JSON.stringify(fields.features),
-            fields.description, downloaded ? JSON.stringify(downloaded.photos) : null, body.languages ? JSON.stringify(body.languages) : null,
+            fields.description, photos ? JSON.stringify(photos) : null, body.languages ? JSON.stringify(body.languages) : null,
             body.theme_design_id ?? null, existing.offer_id],
         );
         // Deleted while the photos downloaded: nothing left to refresh.
-        if (!row) return c.json({ error: "The imported offer was deleted during the import. Import it again." }, 409);
-        if (downloaded) {
+        if (!row) return c.json({ error: "The imported offer was deleted during the import. Import it again." }, 410);
+        // Only a complete download is remembered, so the next import retries an incomplete one.
+        if (downloaded?.failed === 0) {
           await db.run("UPDATE vidoro_imports SET source_photos = ?, imported_at = datetime('now') WHERE vidoro_id = ?", [JSON.stringify(sources), vidoroId]);
         }
         return c.json({ offer: toOffer(row), created: false, photos_failed: downloaded?.failed ?? 0 }, 200);
@@ -204,7 +208,7 @@ export function mountVidoroRoutes(app: OpenAPIHono, { db, storage, vidoro }: Vid
       await db.run(
         `INSERT INTO vidoro_imports (vidoro_id, offer_id, source_photos) VALUES (?, ?, ?)
          ON CONFLICT (vidoro_id) DO UPDATE SET offer_id = excluded.offer_id, source_photos = excluded.source_photos, imported_at = datetime('now')`,
-        [vidoroId, offer.id, JSON.stringify(sources)],
+        [vidoroId, offer.id, JSON.stringify(downloaded.failed === 0 ? sources : [])],
       );
       return c.json({ offer, created: true, photos_failed: downloaded.failed }, 201);
     } finally {
