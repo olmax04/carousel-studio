@@ -1,11 +1,12 @@
-// Starter templates shipped with the app.
+// Starter templates shipped with the app, inserted by seedTemplates() when the
+// server starts.
 //
-// These used to live as an INSERT in src/server/schema.sql. Clawnify applies
-// schema.sql as DDL only — a single non-DDL statement fails the whole deploy —
-// so the rows moved here and are inserted by ensureSeeded() in index.ts.
-//
-// Every row has an explicit id and is inserted with INSERT OR IGNORE, so a
-// redeploy never resurrects a template the user deleted or overwrites an edit.
+// Seeded only while the table is empty: INSERT OR IGNORE alone is not enough,
+// because a row the user deleted no longer conflicts and would come back on the
+// next start. The count guard keeps a deletion deleted; INSERT OR IGNORE on the
+// explicit id keeps an edit intact.
+
+import type { Database } from "./db.js";
 
 export interface SeedTemplate {
   id: string;
@@ -73,3 +74,14 @@ export const SEED_TEMPLATES: SeedTemplate[] = [
     sort_order: 6,
   },
 ];
+
+export async function seedTemplates(db: Database) {
+  const existing = await db.get<{ c: number }>("SELECT COUNT(*) as c FROM templates");
+  if ((existing?.c ?? 0) > 0) return;
+  for (const t of SEED_TEMPLATES) {
+    await db.run(
+      "INSERT OR IGNORE INTO templates (id, name, category, canvas_json, width, height, sort_order) VALUES (?, ?, ?, ?, ?, ?, ?)",
+      [t.id, t.name, t.category, t.canvas_json, t.width, t.height, t.sort_order],
+    );
+  }
+}

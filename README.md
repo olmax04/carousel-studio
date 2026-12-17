@@ -2,13 +2,7 @@
 
 # OpenDesign: The Open-Source Canva Alternative for SaaS
 
-[![Deploy with Clawnify](https://app.clawnify.com/deploy-button.svg)](https://app.clawnify.com/deploy?repo=clawnify/OpenDesign)
-
-Part of the [Clawnify v1 library](https://www.clawnify.com/v1/social-media-graphics?utm_source=github&utm_medium=readme&utm_campaign=OpenDesign): working internal apps you add to your workspace and adapt to your business.
-
-A design editor for creating professional social media graphics — LinkedIn posts, quote cards, announcements, and more. Zero cloud dependencies — runs locally with SQLite.
-
-The app is open source. Deploy it to Clawnify to use it from ChatGPT, Claude, or other MCP-compatible AI chats through the Clawnify connector.
+A design editor for creating professional social media graphics — LinkedIn posts, quote cards, announcements, and more. Zero cloud dependencies — runs locally on Node.js with SQLite; uploads go to a local folder or to Cloudflare R2.
 
 Built with **Preact + Fabric.js + Tailwind CSS + Hono + SQLite**. Ships with a Figma-inspired dark editor UI, retina canvas rendering, and pre-built LinkedIn post templates.
 
@@ -31,7 +25,7 @@ Unlike Canva or Adobe Express, this runs entirely on your own infrastructure. No
 - **Text editing** — font family, size, weight, alignment, color, line height, letter spacing
 - **Shapes** — rectangles, circles, triangles, lines with fill, stroke, border radius
 - **Image uploads** — drag or choose images to place them on the canvas. Reuse saved images from Uploads in any design.
-- **Split into layers** — select an image and click **Split into layers**: the background and each element (product, text, logo) come back as separate images in their original places, ready to move, swap or delete. Uses Gemini Nano Banana 3 through OpenRouter, so it needs an `OPENROUTER_API_KEY` (on Clawnify it is provided)
+- **Split into layers** — select an image and click **Split into layers**: the background and each element (product, text, logo) come back as separate images in their original places, ready to move, swap or delete. Uses Gemini Nano Banana 3 through OpenRouter, so it needs an `OPENROUTER_API_KEY`
 - **Brand kits** — save a palette, a heading/body font pair and your logos, then apply them to any design in one click. Brand swatches appear wherever you pick a color. Kits export and import as plain JSON, so a kit moves between installs or over to a client instead of being stranded in one account
 - **Backgrounds** — solid colors, gradients, uploaded images
 - **Canvas sizes** — LinkedIn Square (1080x1080), LinkedIn Carousel (1080x1350), LinkedIn Landscape (1200x627), LinkedIn Portrait (1200x1500), Instagram Story (1080x1920)
@@ -58,22 +52,33 @@ Note that *Carousel Ads* is a separate paid ads product, unrelated to this.
 Use the **LinkedIn Carousel** canvas size (1080x1350, 4:5). It takes up the most room
 on a phone screen. Exports are assembled in the browser, so nothing leaves the machine.
 
-## Quickstart
+## Запуск локально
+
+Нужны Node.js 24 (см. `.nvmrc`) и pnpm.
 
 ```bash
-git clone https://github.com/clawnify/OpenDesign.git
-cd OpenDesign
 pnpm install
-pnpm run dev
+pnpm exec playwright install chromium   # для серверного рендера PNG
+cp .env.example .env                    # необязательно: все ключи имеют значения по умолчанию
+pnpm dev
 ```
 
-Open `http://localhost:5173` in your browser. Designs and uploads persist in the local D1 and R2 simulators under `.wrangler/`.
+`pnpm dev` поднимает Vite на `http://localhost:5173` и API на `http://127.0.0.1:8787` (Vite проксирует `/api`).
+Дизайны хранятся в SQLite-файле `./data.db`, загрузки — в папке `./uploads`.
 
-To use **Split into layers** locally, put an [OpenRouter](https://openrouter.ai/keys) key in a `.env` file (it is gitignored) before `pnpm run dev`:
+Сборка и запуск собранного сервера (он же раздаёт `dist/`):
 
 ```bash
-echo 'OPENROUTER_API_KEY=sk-or-...' > .env
+pnpm build
+pnpm start     # http://127.0.0.1:8787
 ```
+
+Входа в приложение пока нет, поэтому сервер слушает только `127.0.0.1`. Не открывайте его в сеть и не ставьте на публичный домен, пока не появится вход.
+
+Настройки — в `.env` (см. `.env.example`):
+
+- `STORAGE_DRIVER=r2` и `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET` — хранить загрузки в Cloudflare R2 (через S3 API) вместо локальной папки.
+- `OPENROUTER_API_KEY` — ключ [OpenRouter](https://openrouter.ai/keys) для **Split into layers** и AI-элементов.
 
 ### Agent Mode (for coding assistants)
 
@@ -95,15 +100,15 @@ Claude Code can interact with the design editor through the REST API:
 
 ```bash
 # Create a new design
-curl -X POST http://localhost:3006/api/designs \
+curl -X POST http://localhost:8787/api/designs \
   -H "Content-Type: application/json" \
   -d '{"name": "Q1 Results", "width": 1080, "height": 1080}'
 
 # Load a template
-curl http://localhost:3006/api/templates/1
+curl http://localhost:8787/api/templates/1
 
 # Update design with canvas JSON
-curl -X PUT http://localhost:3006/api/designs/1 \
+curl -X PUT http://localhost:8787/api/designs/1 \
   -H "Content-Type: application/json" \
   -d '{"canvas_json": "{...}"}'
 ```
@@ -117,27 +122,34 @@ AI assistants with browser access can also use it to visually interact with the 
 | **Frontend** | Preact, TypeScript, Tailwind CSS v4, Vite |
 | **Canvas** | Fabric.js v6 (retina rendering, object manipulation) |
 | **Backend** | Hono, Node.js |
-| **Database** | SQLite (better-sqlite3) |
+| **Database** | SQLite (`node:sqlite`) |
+| **Uploads** | Local folder or Cloudflare R2 (S3 API) |
+| **Server render** | Playwright (headless Chromium) |
 | **Fonts** | Google Fonts (WebFontLoader) |
 | **Icons** | Lucide |
 
 ### Prerequisites
 
-- Node.js 20+
+- Node.js 24+
 - pnpm (or npm/yarn)
 
 ## Architecture
 
 ```
 schema.sql      — SQLite schema (designs, templates, pages)
-demo/seed.sql   — Sample designs for the Clawnify demo workspace
+demo/seed.sql   — Sample designs for a demo workspace
 src/
   server/
-    db.ts       — SQLite wrapper (query, get, run, transaction)
-    index.ts    — Hono REST API (designs CRUD, templates, fields, uploads)
+    main.ts     — Node entry: config from env, DB, storage, renderer, HTTP server
+    app.ts      — Hono REST API (designs CRUD, templates, fields, uploads, render)
+    config.ts   — Environment settings (.env.example)
+    db.ts       — SQLite (node:sqlite): schema on start, query/get/run
+    storage/    — Uploads storage: local folder or Cloudflare R2
+    render/     — PNG renderer: headless Chromium via Playwright
+    render-design.ts — GET /api/designs/:id/render
     fields.ts   — Template fields: read the fill schema, substitute values
-    uploads.ts  — Image uploads in the app's R2 bucket
-    seed-templates.ts — Starter templates, inserted on first request
+    uploads.ts  — Image, font and element uploads in storage
+    seed-templates.ts — Starter templates, inserted on server start
   client/
     app.tsx           — Root component
     fonts.ts          — Bundled canvas fonts
@@ -176,6 +188,7 @@ templates (id, name, category, canvas_json, width, height, thumbnail_url, sort_o
 | DELETE | `/api/designs/:id` | Delete a design |
 | GET | `/api/designs/:id/fields` | List the design's fillable fields |
 | POST | `/api/designs/:id/fill` | Fill those fields with values |
+| GET | `/api/designs/:id/render` | Render a page to PNG (headless Chromium) |
 | GET | `/api/templates` | List all templates |
 | GET | `/api/templates/:id` | Get a template |
 | GET | `/api/uploads` | List saved images. Pass the returned cursor to load the next page. |
@@ -267,8 +280,8 @@ Worth knowing:
 - A replacement image keeps the original object's box, so a different aspect
   ratio will be stretched. Size the slot for the images you intend to feed it.
 - Only text and image objects can be fields. Naming a shape does nothing.
-- Rendering to PNG still happens in the browser — there is no server-side
-  rasterizer, because Workers have no canvas.
+- PNG and PDF exports in the editor are made in the browser. The server can
+  render one page to PNG with `GET /api/designs/:id/render` (headless Chromium).
 
 ## Community & Contributions
 

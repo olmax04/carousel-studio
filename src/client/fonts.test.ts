@@ -8,29 +8,43 @@ import { listFonts, storeFont } from "../server/uploads";
 test("custom fonts validate, persist, reload and travel with brand kits", async () => {
   const bytes = await readFile("node_modules/@fontsource/inter/files/inter-latin-400-normal.woff2");
   const file = new File([bytes], "My Font.WOFF2");
-  const objects = new Map<string, any>();
-  const bucket = {
-    put: async (key: string, data: ArrayBuffer, metadata: object) => objects.set(key, { key, data, ...metadata }),
-    list: async ({ prefix, cursor }: { prefix: string; cursor?: string }) => {
+  const objects = new Map<string, { key: string; bytes: Uint8Array | ArrayBuffer; contentType: string; metadata: Record<string, string> }>();
+  const storage = {
+    put: async (key: string, bytes: Uint8Array | ArrayBuffer, options: { contentType: string; metadata?: Record<string, string> }) => {
+      objects.set(key, { key, bytes, contentType: options.contentType, metadata: options.metadata ?? {} });
+    },
+    get: async (key: string) => {
+      const object = objects.get(key);
+      if (!object) return null;
+      return { bytes: new Uint8Array(object.bytes), contentType: object.contentType, metadata: object.metadata, size: object.bytes.byteLength };
+    },
+    delete: async (key: string) => {
+      objects.delete(key);
+    },
+    list: async ({ prefix = "", cursor }: { prefix?: string; cursor?: string; limit?: number }) => {
       const entries = [...objects.values()].filter((obj) => obj.key.startsWith(prefix));
       // One object per page proves the library isn't silently truncated.
       const offset = Number(cursor || 0);
-      return { objects: entries.slice(offset, offset + 1), truncated: offset + 1 < entries.length, cursor: String(offset + 1) };
+      return {
+        objects: entries.slice(offset, offset + 1).map(({ key, metadata }) => ({ key, metadata })),
+        truncated: offset + 1 < entries.length,
+        cursor: String(offset + 1),
+      };
     },
   };
-  const stored = await storeFont(bucket as any, file);
-  const second = await storeFont(bucket as any, file);
+  const stored = await storeFont(storage, file);
+  const second = await storeFont(storage, file);
   assert.notEqual(stored.family, second.family);
   assert.equal(stored.name, "My Font");
-  assert.equal(objects.get(stored.url.split("/").pop()!).httpMetadata.contentType, "font/woff2");
-  assert.equal((await listFonts(bucket as any)).length, 2);
+  assert.equal(objects.get(stored.url.split("/").pop()!)?.contentType, "font/woff2");
+  assert.equal((await listFonts(storage)).length, 2);
   for (const invalid of [
     new File([bytes], "image.png"),
     new File([], "empty.ttf"),
     new File(["not a font at all"], "broken.otf"),
     new File([bytes], "wrong-format.ttf"),
     new File([new Uint8Array(10 * 1024 * 1024 + 1)], "huge.woff2"),
-  ]) await assert.rejects(storeFont(bucket as any, invalid), TypeError);
+  ]) await assert.rejects(storeFont(storage, invalid), TypeError);
   assert.equal(objects.size, 2);
 
   const registered: string[] = [];
@@ -54,7 +68,7 @@ test("custom fonts validate, persist, reload and travel with brand kits", async 
     assert.equal(url, "/api/fonts");
     uploads++;
     const uploaded = (options?.body as FormData).get("file") as File;
-    return Response.json(await storeFont(bucket as any, uploaded));
+    return Response.json(await storeFont(storage, uploaded));
   };
   try {
     const imported = await importCustomFont(file);

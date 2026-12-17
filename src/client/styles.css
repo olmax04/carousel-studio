@@ -1,7 +1,7 @@
 @import "tailwindcss";
 
-/* ── Clawnify Apps design tokens ──────────────────────────────────────
-   The shared design system for apps built on Clawnify. Values are generated,
+/* ── Design tokens ─────────────────────────────────────────────────────
+   The app's design system. Values are generated,
    not picked: every colour is oklch(L, C% of the sRGB gamut maximum at that L
    and hue, H). Raw values live in :root, are overridden under
    prefers-color-scheme: dark, and are mapped into Tailwind utilities through
@@ -31,7 +31,7 @@
   --primary: #1b1a19;
   --primary-hover: #333130;
   --on-primary: #ffffff;
-  /* Accent: identity only (the app icon). Clawnify coral by default. */
+  /* Accent: identity only (the app icon). Coral by default. */
   --accent: #df3656;
   --accent-hover: #bd2c47;
   --accent-tint: #f9eded;
@@ -116,9 +116,6 @@
   --color-on-accent: var(--on-accent);
   --color-nav-active: var(--nav-active);
   --color-selection: var(--selection);
-  /* Only the hue varies between collaborators. Keep their labels legible on any canvas. */
-  --color-collaborator: oklch(52% 0.15 var(--collaborator-hue));
-  --color-on-collaborator: white;
   --color-info: var(--info);
   --color-info-tint: var(--info-tint);
   --color-info-solid: var(--info-solid);
@@ -158,9 +155,6 @@
   --text-label: 0.8125rem;
   --text-label--line-height: 1.2;
   --text-label--font-weight: 500;
-  --text-collaborator-name: 0.6875rem;
-  --text-collaborator-name--line-height: 1.25;
-  --text-collaborator-name--font-weight: 500;
   --text-button: 0.9375rem;
   --text-button--line-height: 1;
   --text-button--font-weight: 500;

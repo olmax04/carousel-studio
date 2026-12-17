@@ -49,7 +49,6 @@ CREATE TABLE IF NOT EXISTS brand_kits (
   updated_at TEXT DEFAULT (datetime('now'))
 );
 
--- Starter templates are NOT seeded here. Clawnify applies this file as DDL
--- only — any non-DDL statement (INSERT, UPDATE, PRAGMA, ...) fails the whole
--- deploy — so the template rows live in src/server/seed-templates.ts and are
--- inserted by ensureSeeded() in src/server/index.ts on first request.
+-- Starter templates are NOT seeded here: the server applies this file on every
+-- start, so the rows live in src/server/seed-templates.ts and are inserted by
+-- seedTemplates() at startup, once, while the table is empty.

@@ -1,6 +1,7 @@
 import { ActiveSelection, Point, type Canvas, type FabricObject } from "fabric";
-import type { DocumentPreview } from "@clawnify/app/client";
 import { pageUnderObject } from "./page-drag";
+
+export interface DocumentPreview { session: string; value: string | null }
 
 // Scene coordinates, independent of each editor's zoom, scroll and device scale.
 type Layer = [id: string, startX: number, startY: number, x: number, y: number];

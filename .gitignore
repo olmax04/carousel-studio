@@ -7,6 +7,6 @@ uploads/
 .env*
 !.env.example
 .claude/
-.wrangler/
+dist-server/
 .test-build/
 src/server/render-bundle.generated.ts

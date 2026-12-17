@@ -1,5 +1,4 @@
 import {useCallback, useRef, useState} from "preact/hooks";
-import {documentSaved} from "@clawnify/app/client";
 import {mergeCanvas, readCanvas} from "../../shared/canvas-merge";
 import {api, ApiError} from "../api";
 import type {Page} from "../types";
@@ -75,7 +74,6 @@ export function useCollaborativePages(getCanvas: (id: string) => string,
       if (error instanceof ApiError && error.status === 404 && removed(page)) return null;
       throw error;
     }
-    documentSaved(page.design_id);
     if (bases.current.get(page.id) !== local.base) return updated;
     // A keystroke or drag can complete while the save is crossing the network.
     const now = draft(page.id);
