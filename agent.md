@@ -1,6 +1,6 @@
 # OpenDesign
 
-When editing an existing design, read its pages with `GET /api/designs/{id}`. If the user has that design open, they receive edits in place. Leave their canvas open after saving. Use dashboard navigation when they ask to view a different design. Keep each page's original `canvas_json`. Before editing, announce your focus with `POST /api/pages/{pageId}/selection`. Send the stable `layerId` as `layer_id` for a single layer, or `{"layer_id":null}` when working on the whole layout. On Clawnify this returns the other editors and their selections. A save that changes several layers also marks the whole page automatically. Choose a different layer or coordinate if someone is already on yours. Save the edited page with its original `base_canvas_json` and the new `canvas_json`, keeping layer IDs intact. To add a layer, append the new object with a fresh layer ID and carry the existing layers through exactly as read. Independent edits merge automatically. For a 428, supply the original canvas as the base. For a 409, inspect the returned current page and conflicting layer IDs before retrying. Present both changes for a choice before replacing someone's edit. The platform shows your selection to people editing this design.
+When editing an existing design, read its pages with `GET /api/designs/{id}`. The editor in the browser picks up saved changes on its next refresh (within a minute). Keep each page's original `canvas_json`. Save the edited page with `PUT /api/pages/{pageId}`, sending the original as `base_canvas_json` and the new `canvas_json`, keeping layer IDs intact. To add a layer, append the new object with a fresh layer ID and carry the existing layers through exactly as read. Independent edits merge automatically. For a 428, supply the original canvas as the base. For a 409, inspect the returned current page and conflicting layer IDs before retrying. Present both changes for a choice before replacing someone's edit.
 
 A design editor for creating professional social media graphics, especially LinkedIn posts.
 
@@ -66,8 +66,7 @@ design of its own and is not a template.
 Uploaded fonts are stored under a generated family name (`Custom-…`); read
 `GET /api/fonts` for which name is which before writing `fontFamily`.
 
-`save: true` produces an editable design, not a rendered image — there is no
-server-side renderer. Use it for a handful of variants. Do not loop it over a
+`save: true` produces an editable design, not a rendered image. Use it for a handful of variants. Do not loop it over a
 large list: every variant becomes a row that `GET /api/designs` returns in full,
 and the user ends up with gallery entries rather than finished graphics.
 
@@ -76,7 +75,7 @@ and the user ends up with gallery entries rather than finished graphics.
 returns `{"layers": [{"url", "background"}]}`, stored as uploads. The first layer is the background with every
 element removed and filled in; each following layer holds one element on a full-size transparent PNG at its
 original position, bottom to top. Stack them in that order at the original image's place and size to rebuild
-it. It can take a minute or more, and needs the app's `OPENROUTER_API_KEY` (Clawnify provides it).
+it. It can take a minute or more, and needs `OPENROUTER_API_KEY` in the server's environment.
 
 ## When to use this template
 Use this template when the user wants to:
@@ -88,4 +87,4 @@ Use this template when the user wants to:
 - Generate on-brand variants of one design by filling it with data
 - Keep a team or client on-brand across every graphic (brand kit)
 
-To inspect a saved design, call `GET /api/designs/{id}/render` via the app reader with `as_image: true`. For a specific page pass `page_id`. Use `max_size=1024` for a compact preview. Pass `download=1` for a PNG download at native size, or combine it with `scale=2` for a 2× export.
+To inspect a saved design, call `GET /api/designs/{id}/render`: it returns a PNG rendered by headless Chromium on the server. For a specific page pass `page_id`. Use `max_size=1024` for a compact preview. Pass `download=1` for a PNG download at native size, or combine it with `scale=2` for a 2× export.
