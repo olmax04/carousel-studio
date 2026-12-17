@@ -61,22 +61,106 @@ export const MAX_OFFER_PHOTOS = 20;
 
 /** A blank form for a new offer: sale, EUR, everything else empty. */
 export function emptyOfferForm(): OfferFormState {
-  throw new Error("Not implemented");
+  return {
+    kind: "sale",
+    title: "",
+    location: "",
+    price: "",
+    currency: "EUR",
+    area_m2: "",
+    rooms: "",
+    floor: "",
+    features: "",
+    description: "",
+    cta: "",
+    contact: "",
+    photos: [],
+    languages: [],
+    theme_design_id: "",
+    brand_kit_id: "",
+  };
+}
+
+/** "250 000" / "85,5" as typed: spaces (also no-break) group thousands, a comma is the decimal point. */
+const normalizeNumber = (text: string) => text.replace(/[\s\u00a0\u202f]/g, "").replace(",", ".");
+
+/** The typed number, or null when empty or not a number. */
+function parseNumber(text: string): number | null {
+  const normalized = normalizeNumber(text);
+  if (!normalized) return null;
+  const value = Number(normalized);
+  return Number.isFinite(value) ? value : null;
 }
 
 export function toOfferPayload(state: OfferFormState): OfferPayload {
-  throw new Error("Not implemented");
+  return {
+    kind: state.kind,
+    title: state.title.trim(),
+    location: state.location.trim(),
+    price: parseNumber(state.price),
+    currency: state.currency.trim().toUpperCase() || "EUR",
+    area_m2: parseNumber(state.area_m2),
+    rooms: parseNumber(state.rooms),
+    floor: state.floor.trim() || null,
+    features: state.features.split("\n").map((line) => line.trim()).filter(Boolean),
+    description: state.description.trim(),
+    cta: state.cta.trim(),
+    contact: state.contact.trim(),
+    photos: state.photos,
+    languages: state.languages,
+    theme_design_id: state.theme_design_id,
+    brand_kit_id: state.brand_kit_id || null,
+  };
 }
+
+const numberText = (value: number | null) => (value === null ? "" : String(value));
 
 export function fromOffer(offer: Offer): OfferFormState {
-  throw new Error("Not implemented");
+  return {
+    kind: offer.kind,
+    title: offer.title,
+    location: offer.location,
+    price: numberText(offer.price),
+    currency: offer.currency,
+    area_m2: numberText(offer.area_m2),
+    rooms: numberText(offer.rooms),
+    floor: offer.floor ?? "",
+    features: offer.features.join("\n"),
+    description: offer.description,
+    cta: offer.cta,
+    contact: offer.contact,
+    photos: offer.photos,
+    languages: offer.languages,
+    theme_design_id: offer.theme_design_id,
+    brand_kit_id: offer.brand_kit_id ?? "",
+  };
 }
 
+const DECIMAL = /^\d+(\.\d+)?$/;
+const INTEGER = /^\d+$/;
+
 export function validateOfferForm(state: OfferFormState): OfferFormErrors {
-  throw new Error("Not implemented");
+  const errors: OfferFormErrors = {};
+  if (!state.title.trim()) errors.title = "Введите заголовок оффера.";
+  const price = normalizeNumber(state.price);
+  if (price && !DECIMAL.test(price)) errors.price = "Цена — число, например 250 000.";
+  const area = normalizeNumber(state.area_m2);
+  if (area && (!DECIMAL.test(area) || Number(area) === 0)) errors.area_m2 = "Площадь — число больше нуля, например 85,5.";
+  const rooms = normalizeNumber(state.rooms);
+  if (rooms && !INTEGER.test(rooms)) errors.rooms = "Комнаты — целое число, например 3.";
+  if (state.photos.length === 0) errors.photos = "Добавьте хотя бы одно фото.";
+  else if (state.photos.length > MAX_OFFER_PHOTOS) {
+    errors.photos = `Не больше ${MAX_OFFER_PHOTOS} фото — уберите ${state.photos.length - MAX_OFFER_PHOTOS}.`;
+  }
+  if (state.languages.length === 0) errors.languages = "Выберите хотя бы один язык.";
+  if (!state.theme_design_id) errors.theme_design_id = "Выберите тему карусели.";
+  return errors;
 }
+
+const FIELDS = new Set<string>(Object.keys(emptyOfferForm()));
 
 /** The form field a server error message names, or null for a general error. */
 export function fieldFromApiError(message: string): OfferField | null {
-  throw new Error("Not implemented");
+  const named = message.match(/^([a-z0-9_]+)[.:]/)?.[1];
+  return named && FIELDS.has(named) ? (named as OfferField) : null;
 }

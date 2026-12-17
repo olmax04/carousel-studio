@@ -2,10 +2,14 @@
 
 /** The list with the item at `from` moved so that it ends up at index `to`. */
 export function movePhoto<T>(list: readonly T[], from: number, to: number): T[] {
-  throw new Error("Not implemented");
+  const next = [...list];
+  if (!(from in next) || !(to in next)) return next;
+  const [item] = next.splice(from, 1);
+  next.splice(to, 0, item);
+  return next;
 }
 
 /** The list without the item at `index`. */
 export function removePhoto<T>(list: readonly T[], index: number): T[] {
-  throw new Error("Not implemented");
+  return list.filter((_, i) => i !== index);
 }

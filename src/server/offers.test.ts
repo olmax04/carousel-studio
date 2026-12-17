@@ -344,6 +344,18 @@ test("an offer with a photo that is not an upload, no or unknown languages, or a
   assert.deepEqual(await json("GET", "/api/offers"), []);
 });
 
+test("a body that fails schema validation is refused with 400 and a plain error string that starts with the field", async (t) => {
+  const { call, createTheme, uploadPhotos } = await startApp(t);
+  const theme_design_id = await createTheme("Test theme");
+  const body = { ...OFFER, photos: await uploadPhotos(PHOTO_SIZES.slice(0, 1)), languages: ["sk"], theme_design_id, brand_kit_id: null };
+
+  const res = await call("POST", "/api/offers", { ...body, title: "x".repeat(300) });
+  assert.equal(res.status, 400);
+  const data = await res.json() as { error: unknown };
+  assert.equal(typeof data.error, "string", `error is a string: ${JSON.stringify(data)}`);
+  assert.match(data.error as string, /^title/);
+});
+
 test("deleting an offer deletes its generations and carousels but keeps the carousel designs", async (t) => {
   const { db, json, offerFor, generate, settle, carouselsOf } = await startApp(t, fakeGenerator(plan(["sk", "ru"])).generator);
   const offer = await offerFor(["sk", "ru"]);

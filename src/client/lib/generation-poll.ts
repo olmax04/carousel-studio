@@ -24,9 +24,36 @@ export interface PollOptions {
 export const MAX_CONSECUTIVE_POLL_ERRORS = 3;
 
 /** Resolves with the first status that is done or failed. */
-export function pollGeneration<T extends { status: GenerationStatus }>(
+export async function pollGeneration<T extends { status: GenerationStatus }>(
   fetchStatus: () => Promise<T>,
-  options: PollOptions,
+  { intervalMs, signal }: PollOptions,
 ): Promise<T> {
-  throw new Error("Not implemented");
+  let failures = 0;
+  for (;;) {
+    signal?.throwIfAborted();
+    try {
+      const result = await fetchStatus();
+      failures = 0;
+      if (result.status === "done" || result.status === "failed") return result;
+    } catch (error) {
+      failures += 1;
+      if (failures >= MAX_CONSECUTIVE_POLL_ERRORS) throw error;
+    }
+    signal?.throwIfAborted();
+    await wait(intervalMs, signal);
+  }
+}
+
+function wait(ms: number, signal?: AbortSignal) {
+  return new Promise<void>((resolve, reject) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(signal!.reason);
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
 }
