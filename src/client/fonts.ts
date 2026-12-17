@@ -61,12 +61,16 @@ const FAMILIES: Record<string, number[]> = {
 /** The bundled canvas fonts. Imported fonts are offered alongside these. */
 export const FONT_FAMILIES = Object.keys(FAMILIES);
 
+// One letter from each bundled subset (latin, latin-ext, cyrillic): a face only
+// loads when the text asked for falls in its unicode-range.
+const SUBSET_SAMPLE = "AľłЖ";
+
 /** Start loading every canvas font. The canvas draws text with whatever is loaded. */
 export async function loadFonts(): Promise<void> {
   const pending: Promise<FontFace[]>[] = [];
   for (const [family, weights] of Object.entries(FAMILIES)) {
     for (const weight of weights) {
-      pending.push(document.fonts.load(`${weight} 16px "${family}"`));
+      pending.push(document.fonts.load(`${weight} 16px "${family}"`, SUBSET_SAMPLE));
     }
   }
   await Promise.all(pending);

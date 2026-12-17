@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
-import { importCustomFont, loadCustomFont } from "./fonts";
+import { FONT_FAMILIES, importCustomFont, loadCustomFont, loadFonts } from "./fonts";
 import { exportKit, importKit } from "./lib/kit-transfer";
 import { listFonts, storeFont } from "../server/uploads";
 
@@ -118,5 +118,22 @@ test("custom fonts validate, persist, reload and travel with brand kits", async 
     assert.ok(portable.fonts[0].data.startsWith("data:font/woff2;base64,"));
   } finally {
     globalThis.fetch = nativeFetch;
+  }
+});
+
+test("loading the bundled fonts loads the Slovak, Polish and Cyrillic faces of every weight, not only the latin one", async () => {
+  // FontFaceSet.load only loads the faces whose unicode-range covers the given text (a space by default),
+  // and canvas text drawn before a face has loaded falls back to a system font.
+  const loads: { font: string; text?: string }[] = [];
+  Object.assign(globalThis, { document: { fonts: { load: async (font: string, text?: string) => {
+    loads.push({ font, text });
+    return [];
+  } } } });
+
+  await loadFonts();
+
+  assert.deepEqual([...new Set(loads.map(({ font }) => font.match(/"(.+)"/)?.[1]))], FONT_FAMILIES);
+  for (const { font, text } of loads) {
+    for (const char of ["A", "ľ", "ł", "Ж"]) assert.ok(text?.includes(char), `${font} loads the face for ${char}`);
   }
 });
