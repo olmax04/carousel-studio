@@ -8,7 +8,7 @@
   },
   "packageManager": "pnpm@10.28.2",
   "scripts": {
-    "dev": "node scripts/build-render.mjs && concurrently -n ui,api -c cyan,green \"vite\" \"tsx watch --env-file-if-exists=.env src/server/main.ts\"",
+    "dev": "node scripts/build-render.mjs && concurrently -n ui,api -c cyan,green \"vite\" \"node --watch-path=src --import ./scripts/load-env.mjs --import tsx src/server/main.ts\"",
     "build": "node scripts/build-render.mjs && vite build && esbuild src/server/main.ts --bundle --platform=node --format=esm --packages=external --outfile=dist-server/main.mjs --log-level=warning",
     "start": "node --env-file-if-exists=.env dist-server/main.mjs",
     "typecheck": "node scripts/build-render.mjs && tsc --noEmit",
