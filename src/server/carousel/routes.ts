@@ -11,12 +11,17 @@ import { contentDisposition, exportCarousel, exportOffer, ExportError } from "./
 import type { CarouselGenerator, Language } from "./generator.js";
 import { MAX_PHOTOS, loadTheme, startGeneration, type GenerationRow, type Offer } from "./generations.js";
 import { isTemplateDesign, listThemes } from "./themes.js";
+import type { StepGenerator } from "./generator.js";
+import { mountStepRoutes } from "./step-routes.js";
+import { offerChanged } from "./steps.js";
 
 export interface CarouselRouteDeps {
   db: Database;
   storage: Storage;
   /** Absent when ANTHROPIC_API_KEY is not set: generating answers 503. */
   generator?: CarouselGenerator;
+  /** Writes one step at a time; absent when ANTHROPIC_API_KEY is not set. */
+  stepGenerator?: StepGenerator;
   model?: string;
   renderPage: RenderPage;
 }
@@ -57,6 +62,9 @@ export const OfferBodySchema = z.object({
     .describe("One carousel per language is generated"),
   theme_design_id: z.string().min(1).describe("A template design with a cover page (GET /api/themes)"),
   brand_kit_id: z.string().nullable().default(null).describe("Its first logo fills the theme's logo slots; none removes them"),
+  format: z.enum(["4:5", "3:4"]).default("4:5").describe("Slide format: 4:5 is 1080×1350, 3:4 is 1080×1440"),
+  seamless: z.boolean().default(false).describe("One wide photo runs across consecutive slides"),
+  notes: z.string().max(1000).default("").describe("Directions for Claude when it writes the texts"),
 });
 
 export const OfferSchema = OfferBodySchema.extend({ id: z.string(), created_at: z.string(), updated_at: z.string() });
@@ -97,7 +105,9 @@ const ThemeSchema = z.object({
   roles: z.array(z.enum(["cover", "gallery", "cta"])),
 });
 
-export type OfferRow = Omit<Offer, "features" | "photos" | "languages"> & { features: string; photos: string; languages: string; created_at: string; updated_at: string };
+export type OfferRow = Omit<Offer, "features" | "photos" | "languages" | "seamless"> & {
+  features: string; photos: string; languages: string; seamless: number; created_at: string; updated_at: string;
+};
 type CarouselRow = Omit<z.infer<typeof CarouselSchema>, "hashtags" | "alt_texts" | "warnings"> & { hashtags: string; alt_texts: string; warnings: string };
 
 const list = <T>(raw: string): T[] => {
@@ -109,25 +119,31 @@ const list = <T>(raw: string): T[] => {
   }
 };
 
-export const toOffer = (row: OfferRow) => ({ ...row, features: list<string>(row.features), photos: list<string>(row.photos), languages: list<Language>(row.languages) });
+export const toOffer = (row: OfferRow): Offer & { created_at: string; updated_at: string } => ({
+  ...row, features: list<string>(row.features), photos: list<string>(row.photos), languages: list<Language>(row.languages), seamless: row.seamless === 1,
+});
 const toCarousel = (row: CarouselRow) => ({
   ...row, hashtags: list<string>(row.hashtags), alt_texts: list<string>(row.alt_texts), warnings: list<z.infer<typeof WarningSchema>>(row.warnings),
 });
 
 export const THEME_NOT_TEMPLATE = "theme_design_id: the theme must be a template design (GET /api/themes).";
 
-export async function insertOffer(db: Database, body: z.infer<typeof OfferBodySchema>) {
+export async function insertOffer(db: Database, input: z.input<typeof OfferBodySchema>) {
+  const body = OfferBodySchema.parse(input);
   const row = await db.get<OfferRow>(
-    `INSERT INTO offers (kind, title, location, price, currency, area_m2, rooms, floor, features, description, cta, contact, photos, languages, theme_design_id, brand_kit_id)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *`,
+    `INSERT INTO offers (kind, title, location, price, currency, area_m2, rooms, floor, features, description, cta, contact, photos, languages,
+       theme_design_id, brand_kit_id, format, seamless, notes)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *`,
     [body.kind, body.title, body.location, body.price, body.currency, body.area_m2, body.rooms, body.floor, JSON.stringify(body.features),
-      body.description, body.cta, body.contact, JSON.stringify(body.photos), JSON.stringify(body.languages), body.theme_design_id, body.brand_kit_id],
+      body.description, body.cta, body.contact, JSON.stringify(body.photos), JSON.stringify(body.languages), body.theme_design_id, body.brand_kit_id,
+      body.format, body.seamless, body.notes],
   );
   return toOffer(row!);
 }
 
-export function mountCarouselRoutes(app: OpenAPIHono, { db, storage, generator, model, renderPage }: CarouselRouteDeps) {
+export function mountCarouselRoutes(app: OpenAPIHono, { db, storage, generator, stepGenerator, model, renderPage }: CarouselRouteDeps) {
   const { query, get, run } = db;
+  mountStepRoutes(app, { db, storage, generator: stepGenerator, model });
 
   const readOffer = async (id: string) => {
     const row = await get<OfferRow>("SELECT * FROM offers WHERE id = ?", [id]);
@@ -219,11 +235,15 @@ export function mountCarouselRoutes(app: OpenAPIHono, { db, storage, generator, 
     const next = { ...existing, ...Object.fromEntries(Object.entries(body).filter(([, value]) => value !== undefined)) };
     const row = await get<OfferRow>(
       `UPDATE offers SET kind = ?, title = ?, location = ?, price = ?, currency = ?, area_m2 = ?, rooms = ?, floor = ?, features = ?, description = ?,
-       cta = ?, contact = ?, photos = ?, languages = ?, theme_design_id = ?, brand_kit_id = ?, updated_at = datetime('now') WHERE id = ? RETURNING *`,
+       cta = ?, contact = ?, photos = ?, languages = ?, theme_design_id = ?, brand_kit_id = ?, format = ?, seamless = ?, notes = ?,
+       updated_at = datetime('now') WHERE id = ? RETURNING *`,
       [next.kind, next.title, next.location, next.price, next.currency, next.area_m2, next.rooms, next.floor, JSON.stringify(next.features),
-        next.description, next.cta, next.contact, JSON.stringify(next.photos), JSON.stringify(next.languages), next.theme_design_id, next.brand_kit_id, id],
+        next.description, next.cta, next.contact, JSON.stringify(next.photos), JSON.stringify(next.languages), next.theme_design_id, next.brand_kit_id,
+        next.format, next.seamless, next.notes, id],
     );
-    return c.json(toOffer(row!), 200);
+    const updated = toOffer(row!);
+    await offerChanged(db, existing, updated);
+    return c.json(updated, 200);
   });
 
   app.openapi(createRoute({

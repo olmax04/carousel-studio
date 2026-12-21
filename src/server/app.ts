@@ -12,7 +12,7 @@ import { parseDataUrl, splitImage, SplitError, SPLIT_TYPES, type LayerImage } fr
 import { ElementError, generateSvgElement, generateTransparentIllustration } from "./elements.js";
 import { newPageCanvas } from "../shared/page-background.js";
 import { mergeCanvas, readCanvas } from "../shared/canvas-merge.js";
-import type { CarouselGenerator } from "./carousel/generator.js";
+import type { CarouselGenerator, StepGenerator } from "./carousel/generator.js";
 import { mountCarouselRoutes } from "./carousel/routes.js";
 import type { VidoroClient } from "./vidoro/client.js";
 import { mountVidoroRoutes } from "./vidoro/routes.js";
@@ -35,13 +35,15 @@ export interface ServerDeps {
   config: { openrouterApiKey?: string; carouselModel?: string; crmEmbedOrigin?: string };
   /** Writes carousel plans; absent when ANTHROPIC_API_KEY is not set. */
   generator?: CarouselGenerator;
+  /** Writes one step of the approval flow at a time; absent when ANTHROPIC_API_KEY is not set. */
+  stepGenerator?: StepGenerator;
   /** Reads the VIDORO CRM for the offer import; absent when VIDORO_API_URL is not set. */
   vidoro?: VidoroClient;
 }
 
 // Every route, wired to the dependencies it is handed: main.ts passes the real
 // SQLite file, storage driver and browser; tests pass in-memory stand-ins.
-export function createServerApp({ db, storage, renderer, config, generator, vidoro }: ServerDeps) {
+export function createServerApp({ db, storage, renderer, config, generator, stepGenerator, vidoro }: ServerDeps) {
   // A body that fails its schema answers 400 { error: "<field path>: <message>" }, like every other error.
   const app = new OpenAPIHono({
     defaultHook: (result, c) => {
@@ -944,7 +946,7 @@ export function createServerApp({ db, storage, renderer, config, generator, vido
     });
   });
 
-  mountCarouselRoutes(app, { db, storage, generator, model: config.carouselModel, renderPage });
+  mountCarouselRoutes(app, { db, storage, generator, stepGenerator, model: config.carouselModel, renderPage });
   mountVidoroRoutes(app, { db, storage, vidoro });
 
   mountDiscovery(app, { title: "OpenDesign API", version: "1.0.0" });

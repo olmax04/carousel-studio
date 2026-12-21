@@ -72,6 +72,12 @@ CREATE TABLE IF NOT EXISTS offers (
   -- A template design used as the theme; checked when written and when generating.
   theme_design_id TEXT NOT NULL,
   brand_kit_id TEXT,
+  -- Slide format, '4:5' (1080×1350) or '3:4' (1080×1440).
+  format TEXT NOT NULL DEFAULT '4:5',
+  -- 1: one wide photo runs across consecutive slides.
+  seamless INTEGER NOT NULL DEFAULT 0,
+  -- Free-form directions for Claude, used when it writes the texts.
+  notes TEXT NOT NULL DEFAULT '',
   created_at TEXT DEFAULT (datetime('now')),
   updated_at TEXT DEFAULT (datetime('now'))
 );
@@ -85,6 +91,10 @@ CREATE TABLE IF NOT EXISTS generations (
   -- The validated plan (photo choice and texts), JSON.
   plan TEXT,
   model TEXT,
+  -- The step it ran for (photos | texts | slides | caption); NULL for a whole-offer generation.
+  step TEXT,
+  -- The language of a per-language step.
+  language TEXT,
   created_at TEXT DEFAULT (datetime('now')),
   finished_at TEXT,
   FOREIGN KEY (offer_id) REFERENCES offers(id) ON DELETE CASCADE
@@ -131,3 +141,27 @@ CREATE TABLE IF NOT EXISTS vidoro_imports (
 -- Starter templates are NOT seeded here: the server applies this file on every
 -- start, so the rows live in src/server/seed-templates.ts and are inserted by
 -- seedTemplates() at startup, once, while the table is empty.
+
+-- The approval flow of an offer: one row per step, and per language for the
+-- per-language steps (texts, slides, caption). See src/server/carousel/steps.ts.
+CREATE TABLE IF NOT EXISTS offer_steps (
+  offer_id TEXT NOT NULL,
+  -- object | photos | design | texts | slides | caption
+  step TEXT NOT NULL,
+  -- '' for the steps every language shares
+  language TEXT NOT NULL DEFAULT '',
+  -- empty | generating | ready | approved | stale | failed
+  status TEXT NOT NULL DEFAULT 'empty',
+  -- The step's result, JSON (NULL until there is one; object and design live in offers)
+  data TEXT,
+  warnings TEXT NOT NULL DEFAULT '[]',
+  error TEXT,
+  model TEXT,
+  -- Bumped whenever the step or one it depends on changes; a generation that
+  -- started on an older revision lands as stale.
+  revision INTEGER NOT NULL DEFAULT 0,
+  updated_at TEXT DEFAULT (datetime('now')),
+  approved_at TEXT,
+  PRIMARY KEY (offer_id, step, language),
+  FOREIGN KEY (offer_id) REFERENCES offers(id) ON DELETE CASCADE
+);
