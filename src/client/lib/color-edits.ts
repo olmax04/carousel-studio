@@ -168,6 +168,8 @@ export interface ImageColorState {
   contrast: number;
   /** Saturation in [-1, 1]. */
   saturation: number;
+  /** Warmth in [-1, 1]: positive warms (more red, less blue), negative cools. */
+  warmth: number;
 }
 
 export const DEFAULT_IMAGE_COLOR_STATE: ImageColorState = {
@@ -177,7 +179,32 @@ export const DEFAULT_IMAGE_COLOR_STATE: ImageColorState = {
   brightness: 0,
   contrast: 0,
   saturation: 0,
+  warmth: 0,
 };
+
+/** How far full warmth (±1) scales the red and blue channels. */
+const WARMTH_STRENGTH = 0.2;
+
+/** A ColorMatrix that scales red up and blue down by warmth (or the reverse when negative), leaving black black. */
+export function warmthMatrix(warmth: number): number[] {
+  const k = warmth * WARMTH_STRENGTH;
+  return [
+    1 + k, 0, 0, 0, 0,
+    0, 1, 0, 0, 0,
+    0, 0, 1 - k, 0, 0,
+    0, 0, 0, 1, 0,
+  ];
+}
+
+/** The warmth of a matrix made by `warmthMatrix`, or null for any other matrix. */
+export function parseWarmthMatrix(matrix: readonly number[]): number | null {
+  if (matrix.length !== 20) return null;
+  const k = matrix[0] - 1;
+  const expected = warmthMatrix(k / WARMTH_STRENGTH);
+  if (Math.abs(k) < 1e-6 || expected.some((value, i) => Math.abs(value - matrix[i]) > 1e-6)) return null;
+  // Rounded, so a slider value comes back as it was set.
+  return Math.round((k / WARMTH_STRENGTH) * 1e6) / 1e6;
+}
 
 export const DEFAULT_DUOTONE: DuotoneColors = {
   dark: "#1b1a19",
@@ -300,7 +327,8 @@ export function isDefaultImageColorState(state: ImageColorState): boolean {
     Math.abs(state.hue) < 1e-4 &&
     Math.abs(state.brightness) < 1e-4 &&
     Math.abs(state.contrast) < 1e-4 &&
-    Math.abs(state.saturation) < 1e-4
+    Math.abs(state.saturation) < 1e-4 &&
+    Math.abs(state.warmth) < 1e-4
   );
 }
 
@@ -324,6 +352,11 @@ export function readImageColorState(filters: readonly unknown[] | undefined): Im
     } else if (type === "HueRotation" && typeof f.rotation === "number") {
       state.hue = f.rotation;
     } else if (type === "ColorMatrix" && Array.isArray(f.matrix)) {
+      const warmth = parseWarmthMatrix(f.matrix);
+      if (warmth !== null) {
+        state.warmth = warmth;
+        continue;
+      }
       const parsed = parseDuotoneMatrix(f.matrix);
       if (parsed) state.duotone = parsed;
     }
@@ -345,6 +378,9 @@ export function buildImageFilters(state: ImageColorState): fabric.filters.BaseFi
   if (Math.abs(state.saturation) >= 1e-4) {
     out.push(new fabric.filters.Saturation({ saturation: state.saturation }));
   }
+  if (Math.abs(state.warmth) >= 1e-4) {
+    out.push(new fabric.filters.ColorMatrix({ matrix: warmthMatrix(state.warmth) }));
+  }
   if (Math.abs(state.hue) >= 1e-4) {
     out.push(new fabric.filters.HueRotation({ rotation: state.hue }));
   }
@@ -357,4 +393,32 @@ export function buildImageFilters(state: ImageColorState): fabric.filters.BaseFi
     }));
   }
   return out;
+}
+
+// ── Scrim preset ──
+
+/**
+ * A scrim for an image: a rectangle over the image's bounding box with a
+ * vertical gradient from clear to dark at the bottom, so white text over the
+ * photo stays legible. Plain Fabric JSON, so the server renderer draws it as is.
+ */
+export function scrimFor(bounds: { left: number; top: number; width: number; height: number }, opacity = 0.6) {
+  return {
+    type: "Rect",
+    left: bounds.left,
+    top: bounds.top,
+    width: bounds.width,
+    height: bounds.height,
+    strokeWidth: 0,
+    fill: {
+      type: "linear",
+      gradientUnits: "pixels",
+      coords: { x1: 0, y1: 0, x2: 0, y2: bounds.height },
+      colorStops: [
+        { offset: 0, color: "rgba(0,0,0,0)" },
+        { offset: 0.45, color: "rgba(0,0,0,0)" },
+        { offset: 1, color: `rgba(0,0,0,${opacity})` },
+      ],
+    },
+  };
 }

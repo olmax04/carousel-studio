@@ -7,7 +7,9 @@ export type Warning =
   | { code: "text_too_long"; field: TextField; length: number; limit: number }
   | { code: "outside_safe_zone"; page: number; layerId: string }
   | { code: "photos_dropped"; count: number }
-  | { code: "alt_texts_mismatch"; expected: number; actual: number };
+  | { code: "alt_texts_mismatch"; expected: number; actual: number }
+  /** A seamless offer planned a panorama, but its theme has no panorama page; `photo` counts from 0. */
+  | { code: "panorama_ignored"; photo: number };
 
 /** The offer numbers a text may quote. */
 export interface NumberFacts {

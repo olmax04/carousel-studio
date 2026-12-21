@@ -7,7 +7,10 @@ import {
   isDefaultImageColorState,
   normalizeHexColor,
   parseDuotoneMatrix,
+  parseWarmthMatrix,
   readImageColorState,
+  scrimFor,
+  warmthMatrix,
   replaceVectorColor,
   sampleDuotoneFromPixels,
   type VectorNodeLike,
@@ -67,6 +70,7 @@ test("readImageColorState extracts invert, duotone, and adjustments from seriali
     brightness: 0.2,
     contrast: -0.15,
     saturation: 0.4,
+    warmth: 0,
   });
   assert.equal(isDefaultImageColorState(state), false);
 });
@@ -81,4 +85,30 @@ test("sampleDuotoneFromPixels extracts dark and light opaque tones while skippin
     dark: "#102040",
     light: "#f06050",
   });
+});
+
+test("warmth is a ColorMatrix that scales red and blue in opposite directions, read back as warmth and never as duotone", () => {
+  const matrix = warmthMatrix(0.5);
+  assert.equal(matrix[0], 1.1);
+  assert.equal(matrix[12], 0.9);
+  assert.equal(matrix[6], 1);
+  assert.equal(parseWarmthMatrix(matrix), 0.5);
+  assert.equal(parseWarmthMatrix(warmthMatrix(-1)), -1);
+  assert.equal(parseDuotoneMatrix(matrix), null);
+  assert.equal(parseWarmthMatrix(duotoneMatrix("#000000", "#ffffff")), null);
+
+  const state = readImageColorState([{ type: "Brightness", brightness: 0.1 }, { type: "ColorMatrix", matrix: warmthMatrix(-0.4) }]);
+  assert.equal(state.brightness, 0.1);
+  assert.ok(Math.abs(state.warmth + 0.4) < 1e-9);
+  assert.equal(state.duotone, null);
+  assert.equal(isDefaultImageColorState(state), false);
+  assert.equal(isDefaultImageColorState({ ...DEFAULT_IMAGE_COLOR_STATE }), true);
+});
+
+test("a scrim covers the image's bounds with a gradient that is clear at the top and dark at the bottom", () => {
+  const scrim = scrimFor({ left: 10, top: 20, width: 300, height: 400 });
+  assert.deepEqual([scrim.type, scrim.left, scrim.top, scrim.width, scrim.height], ["Rect", 10, 20, 300, 400]);
+  assert.deepEqual(scrim.fill.coords, { x1: 0, y1: 0, x2: 0, y2: 400 });
+  assert.equal(scrim.fill.colorStops[0].color, "rgba(0,0,0,0)");
+  assert.equal(scrim.fill.colorStops.at(-1)!.color, "rgba(0,0,0,0.6)");
 });

@@ -5,6 +5,7 @@ import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import sharp from "sharp";
 import { createServerApp } from "./app";
+import { panoramaSlot } from "./carousel/generations";
 import { openDatabase } from "./db";
 import { createLocalStorage } from "./storage/local";
 
@@ -23,9 +24,11 @@ async function startApp(t: TestContext) {
   const db = await openDatabase(":memory:");
   const storage = await createLocalStorage(join(root, "uploads"));
   const calls: string[] = [];
+  const sizes: { width: number; height: number }[] = [];
   const renderer = {
-    async render(html: string) {
+    async render(html: string, options: { width: number; height: number }) {
       calls.push(html);
+      sizes.push({ width: options.width, height: options.height });
       return RENDERED;
     },
     async close() {},
@@ -56,7 +59,7 @@ async function startApp(t: TestContext) {
     form.append("file", new File([bytes], name, { type: "image/jpeg" }));
     return (await json<{ url: string }>("POST", "/api/uploads", form)).url;
   }
-  return { call, json, uploadJpeg, calls };
+  return { call, json, uploadJpeg, calls, sizes };
 }
 
 const RED: Rgb = [200, 50, 50];
@@ -163,5 +166,78 @@ test("a page with two full-size phone photos renders instead of answering 422, e
     const shown = await meanColour(bytes, region);
     assert.ok(shown.every((value, i) => Math.abs(value - colour[i]) <= 12),
       `${layerId} shows rgb(${shown.map(Math.round).join(", ")}), expected about rgb(${colour.join(", ")})`);
+  }
+});
+
+test("a 3:4 design renders at 1080×1440, and at 2160×2880 with scale 2", async (t) => {
+  const { call, json, sizes } = await startApp(t);
+  const design = await json<{ id: string }>("POST", "/api/designs",
+    { name: "Tall", width: 1080, height: 1440, canvas_json: JSON.stringify({ background: "#123456", objects: [] }) });
+  for (const scale of ["1", "2"]) {
+    const res = await call("GET", `/api/designs/${design.id}/render?scale=${scale}`);
+    assert.equal(res.status, 200, await res.text());
+  }
+  assert.deepEqual(sizes, [{ width: 1080, height: 1440 }, { width: 2160, height: 2880 }]);
+});
+
+/** A 6000×1500 JPEG whose red rises and blue falls evenly from left to right: a wide panorama with no two columns alike. */
+async function gradientPanorama(): Promise<Uint8Array<ArrayBuffer>> {
+  const width = 6000;
+  const height = 1500;
+  const raw = Buffer.alloc(width * height * 3);
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const red = Math.round((x * 255) / (width - 1));
+      raw.set([red, 110, 255 - red], (y * width + x) * 3);
+    }
+  }
+  return new Uint8Array(await sharp(raw, { raw: { width, height, channels: 3 } }).jpeg({ quality: 95 }).toBuffer());
+}
+
+test("a panorama over three 3:4 pages renders with seams that meet exactly, also after the photo is downscaled for the render", { timeout: 60_000 }, async (t) => {
+  const { call, json, uploadJpeg, calls } = await startApp(t);
+  const url = await uploadJpeg("panorama.jpg", await gradientPanorama());
+  const slot = { type: "Image", layerId: "panorama-photo", fieldName: "panorama_photo", src: url, left: 0, top: 0, width: 1080, height: 1440, scaleX: 1, scaleY: 1 };
+  const pages = [0, 1, 2].map((index) => ({ objects: [panoramaSlot(slot, { width: 6000, height: 1500 }, 1080, 3, index)] }));
+  const design = await json<{ id: string }>("POST", "/api/designs", { name: "Panorama", width: 1080, height: 1440, canvas_json: JSON.stringify(pages[0]) });
+  for (const page of pages.slice(1)) await json("POST", `/api/designs/${design.id}/pages`, { title: "Panorama", canvas_json: JSON.stringify(page) });
+  const { pages: saved } = await json<{ pages: { id: string }[] }>("GET", `/api/designs/${design.id}`);
+  assert.equal(saved.length, 3);
+
+  const drawn: { image: FabricObject; bytes: Buffer }[] = [];
+  for (const page of saved) {
+    const res = await call("GET", `/api/designs/${design.id}/render?page_id=${page.id}`);
+    assert.equal(res.status, 200, await res.text());
+    const [image] = designInput(calls.at(-1)!).canvas.objects;
+    const src = String(image.src);
+    assert.match(src, /^data:image\/jpeg;base64,/);
+    drawn.push({ image, bytes: Buffer.from(src.slice(src.indexOf(",") + 1), "base64") });
+  }
+  const meta = await sharp(drawn[0].bytes).metadata();
+  assert.ok(Math.max(meta.width!, meta.height!) <= MAX_INLINE_EDGE, `the panorama is inlined downscaled, at ${meta.width}×${meta.height}`);
+
+  // Where each page's 0…1080 window falls in the inlined photo: x = cropX + (pageX - left) / scaleX.
+  const windows = drawn.map(({ image }) => {
+    const scale = num(image.scaleX, 1);
+    assert.equal(scale, num(drawn[0].image.scaleX, 1), "one scale on every page");
+    assert.equal(num(image.scaleY, 1), num(drawn[0].image.scaleY, 1));
+    assert.equal(num(image.cropY, 0), num(drawn[0].image.cropY, 0));
+    return { from: num(image.cropX, 0) + (0 - num(image.left, 0)) / scale, to: num(image.cropX, 0) + (1080 - num(image.left, 0)) / scale };
+  });
+  for (let i = 1; i < windows.length; i++) {
+    assert.ok(Math.abs(windows[i].from - windows[i - 1].to) < 1e-6, `page ${i + 1} starts where page ${i} ends (${windows[i - 1].to} → ${windows[i].from})`);
+  }
+
+  // Drawn the way the canvas draws them, the last column of a page and the first of the next are neighbours in the photo.
+  const scaleY = num(drawn[0].image.scaleY, 1);
+  const top = num(drawn[0].image.cropY, 0);
+  const height = Math.round(1440 / scaleY);
+  const columnColour = async (x: number) => meanColour(drawn[0].bytes, { left: Math.floor(x), top: Math.round(top), width: 1, height: Math.min(height, meta.height! - Math.round(top)) });
+  const step = 255 / (meta.width! - 1);
+  for (let i = 1; i < windows.length; i++) {
+    const before = await columnColour(windows[i].from - 1);
+    const after = await columnColour(windows[i].from);
+    assert.ok(Math.abs(after[0] - before[0]) <= 3 * step + 2 && Math.abs(after[2] - before[2]) <= 3 * step + 2,
+      `no jump at seam ${i}: rgb(${before.map(Math.round).join(", ")}) → rgb(${after.map(Math.round).join(", ")})`);
   }
 });

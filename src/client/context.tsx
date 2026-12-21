@@ -81,6 +81,7 @@ export interface EditorContextValue {
   updateSelectedObject: (props: Record<string, unknown>) => void;
   replaceSelectedVectorColor: (fromHex: string, toHex: string) => void;
   setSelectedImageColors: (state: ImageColorState) => void;
+  addScrimToSelectedImage: () => Promise<void>;
   changeLayer: (action: "front" | "forward" | "backward" | "back") => void;
   deleteSelected: () => void;
   undo: () => void;

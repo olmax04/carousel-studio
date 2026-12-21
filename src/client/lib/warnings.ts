@@ -7,7 +7,8 @@ export type CarouselWarning =
   | { code: "text_too_long"; field: TextField; length: number; limit: number }
   | { code: "outside_safe_zone"; page: number; layerId: string }
   | { code: "photos_dropped"; count: number }
-  | { code: "alt_texts_mismatch"; expected: number; actual: number };
+  | { code: "alt_texts_mismatch"; expected: number; actual: number }
+  | { code: "panorama_ignored"; photo: number };
 
 /** A warning as the API returns it: a known code, or any other code from a newer server. */
 export type AnyWarning = CarouselWarning | { code: string; [key: string]: unknown };
@@ -37,6 +38,8 @@ export function describeWarning(warning: AnyWarning): string {
       return `Не вошли в карусель фото: ${w.count}.`;
     case "alt_texts_mismatch":
       return `Альт-тексты не совпадают со слайдами: слайдов ${w.expected}, описаний ${w.actual}.`;
+    case "panorama_ignored":
+      return `Панорама из фото ${w.photo + 1} не собрана: в теме нет страницы Panorama.`;
     default:
       return `Предупреждение ${warning.code}: проверьте карусель вручную.`;
   }
