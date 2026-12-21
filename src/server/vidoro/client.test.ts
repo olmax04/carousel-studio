@@ -74,6 +74,21 @@ test("listing asks {base}/offers for JSON without an Authorization header, narro
   assert.equal(narrowed.requests[0].headers.get("authorization"), null, "no Authorization header");
 });
 
+test("the configured organization is applied consistently to list and detail responses", async () => {
+  const other = { ...rawOffer("OTHER"), organizationId: "another-organization" };
+  const withoutOrg = { ...rawOffer("UNKNOWN"), organizationId: undefined };
+  const own = rawOffer("OWN");
+  const { fetchImpl } = fakeFetch((url) => {
+    const id = new URL(url).pathname.split("/").at(-1);
+    return Response.json(id === "offers" ? [own, other, withoutOrg] : [own, other, withoutOrg].find((offer) => offer.offerId === id));
+  });
+  const client = createVidoroClient({ apiUrl: BASE, organizationId: ORGANIZATION }, fetchImpl);
+  assert.deepEqual((await client.listOffers()).map(({ offerId }) => offerId), ["OWN"]);
+  assert.equal((await client.getOffer("OWN"))?.offerId, "OWN");
+  assert.equal(await client.getOffer("OTHER"), null);
+  assert.equal(await client.getOffer("UNKNOWN"), null);
+});
+
 test("an error status from VIDORO is a VidoroUnavailableError that names the status but not the body", async () => {
   const { fetchImpl } = fakeFetch(() => new Response("Internal stack: db password=hunter2", { status: 500 }));
   await assert.rejects(createVidoroClient({ apiUrl: BASE }, fetchImpl).listOffers(), (error: Error) => {

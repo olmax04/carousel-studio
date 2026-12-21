@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import { ImageOff, Import, Search, X } from "lucide-preact";
+import { preferredVidoroTheme } from "../../shared/carousel-theme-ids";
 import { api, ApiError } from "../api";
 import type { Offer } from "../lib/offer-form";
-import { countLine, importErrorText, IMPORTED_PHOTOS, objectsPath, summaryMeta, type VidoroSummary } from "../lib/vidoro";
+import { countLine, importErrorText, IMPORTED_PHOTOS, objectsPath, partialImportText, summaryMeta, type VidoroSummary } from "../lib/vidoro";
 
 interface Theme {
   id: string;
@@ -45,6 +46,7 @@ function VidoroPicker({ navigate, onClose }: { navigate: (to: string) => void; o
   const [themeId, setThemeId] = useState("");
   const [importing, setImporting] = useState<string | null>(null);
   const [importError, setImportError] = useState<string | null>(null);
+  const [partial, setPartial] = useState<{ offer: Offer; failed: number; item: VidoroSummary } | null>(null);
   const panel = useRef<HTMLDivElement>(null);
   const searchInput = useRef<HTMLInputElement>(null);
   const closeButton = useRef<HTMLButtonElement>(null);
@@ -62,7 +64,7 @@ function VidoroPicker({ navigate, onClose }: { navigate: (to: string) => void; o
       .then((list) => {
         if (!active) return;
         setThemes(list);
-        setThemeId((list.find((theme) => /estate/i.test(theme.name)) ?? list[0])?.id ?? "");
+        setThemeId(preferredVidoroTheme(list)?.id ?? "");
       })
       .catch(() => { if (active) setThemes([]); });
     return () => { active = false; };
@@ -120,20 +122,30 @@ function VidoroPicker({ navigate, onClose }: { navigate: (to: string) => void; o
     return () => document.removeEventListener("keydown", onKeyDown);
   }, [importing, onClose]);
 
+  const openOffer = (offer: Offer) => {
+    onClose();
+    navigate(`/offers/${offer.id}`);
+  };
+
   const importObject = async (item: VidoroSummary) => {
     setImporting(item.id);
     setImportError(null);
     try {
       // The theme is for new offers; an imported one keeps the theme chosen on its page.
       const body = !item.imported_offer_id && themeId ? { theme_design_id: themeId } : undefined;
-      const result = await api<{ offer: Offer }>("POST", `/api/vidoro/objects/${encodeURIComponent(item.id)}/import`, body);
-      onClose();
-      navigate(`/offers/${result.offer.id}`);
+      const result = await api<{ offer: Offer; photos_failed: number }>("POST", `/api/vidoro/objects/${encodeURIComponent(item.id)}/import`, body);
+      if (result.photos_failed) {
+        setPartial({ offer: result.offer, failed: result.photos_failed, item: { ...item, imported_offer_id: result.offer.id } });
+        setAttempt((n) => n + 1);
+      } else {
+        openOffer(result.offer);
+      }
     } catch (e) {
       setImportError(e instanceof ApiError ? importErrorText(e.status, e.message) : `Не удалось импортировать: ${(e as Error).message}`);
-      setImporting(null);
       // What was imported may have changed: the list shows it again.
       setAttempt((n) => n + 1);
+    } finally {
+      setImporting(null);
     }
   };
 
@@ -211,6 +223,15 @@ function VidoroPicker({ navigate, onClose }: { navigate: (to: string) => void; o
               {listing.state === "ready" && <p class="text-fine text-muted m-0">{countLine(listing.items.length, listing.total, query)}</p>}
             </div>
             {importError && <p class="shrink-0 text-body-sm text-danger px-4 pb-2 m-0" role="alert">{importError}</p>}
+            {partial && (
+              <div class="mx-4 mb-2 p-3 border border-border rounded-sm shrink-0">
+                <p class="text-body-sm text-foreground m-0" role="status">{partialImportText(partial.failed, partial.offer.photos.length)}</p>
+                <div class="flex flex-wrap gap-2 mt-2">
+                  <button type="button" class="btn btn-secondary" disabled={!!importing} onClick={() => importObject(partial.item)}>Повторить загрузку фото</button>
+                  <button type="button" class="btn btn-primary" disabled={!!importing} onClick={() => openOffer(partial.offer)}>Открыть оффер</button>
+                </div>
+              </div>
+            )}
 
             {listing.state === "loading" ? (
               <p class="text-body-sm text-muted py-14 text-center m-0" role="status">Загрузка объектов…</p>

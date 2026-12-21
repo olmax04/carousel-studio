@@ -3,9 +3,11 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
+import { unzipSync } from "fflate";
 import sharp from "sharp";
-import { createServerApp } from "./app";
-import { ESTATE_ID, seedThemes } from "./carousel/themes";
+import { createServerApp, type ServerDeps } from "./app";
+import { VIDORO_THEME_ID } from "../shared/carousel-theme-ids";
+import { seedThemes } from "./carousel/themes";
 import { openDatabase } from "./db";
 import { createLocalStorage } from "./storage/local";
 import { VidoroUnavailableError, type VidoroClient, type VidoroOffer } from "./vidoro/client";
@@ -197,21 +199,24 @@ function fakeVidoro(...offers: RawOffer[]) {
 
 // ── Harness ─────────────────────────────────────────────────────────────
 
-async function startApp(t: TestContext, vidoro?: VidoroClient, { seed = true } = {}) {
+async function startApp(t: TestContext, vidoro?: VidoroClient, {
+  seed = true,
+  generator,
+  renderer = {
+    async render(): Promise<Uint8Array> { throw new Error("This test does not render."); },
+    async close() {},
+  },
+}: { seed?: boolean; generator?: ServerDeps["generator"]; renderer?: ServerDeps["renderer"] } = {}) {
   const root = await mkdtemp(join(tmpdir(), "carousel-vidoro-"));
   const db = await openDatabase(":memory:");
   const storage = await createLocalStorage(join(root, "uploads"));
-  const renderer = {
-    async render(): Promise<Uint8Array> { throw new Error("These tests do not render."); },
-    async close() {},
-  };
   t.after(async () => {
     await db.close();
     await rm(root, { recursive: true, force: true, maxRetries: 3 });
   });
   if (seed) await seedThemes(db);
   // No vidoro client = no VIDORO_API_URL configured.
-  const deps = { db, storage, renderer, config: {}, vidoro };
+  const deps = { db, storage, renderer, config: {}, vidoro, generator };
   const app = await createServerApp(deps);
 
   async function call(method: string, path: string, body?: unknown) {
@@ -257,6 +262,71 @@ async function startApp(t: TestContext, vidoro?: VidoroClient, { seed = true } =
 
   return { app, db, call, json, objects, importPath, importObject, createTheme, assertPhotosFrom };
 }
+
+test("a VIDORO listing can be imported, generated, approved and exported as an Instagram ZIP", async (t) => {
+  const fixture = rawOffer("E2E", { photos: photoUrls("E2E", 4) });
+  const { client } = fakeVidoro(fixture);
+  const { objects, importObject, json, call } = await startApp(t, client, {
+    generator: {
+      async generate(input) {
+        assert.equal(input.offer.title, fixture.title);
+        assert.equal(input.offer.price, fixture.priceAmount);
+        assert.deepEqual(input.languages, ["en"]);
+        assert.deepEqual(input.photos.map(({ index }) => index), [0, 1, 2, 3]);
+        assert.equal(input.galleryPairs, 1);
+        return {
+          cover: 0, pairs: [[1, 2]], cta_photo: 3, dropped: [],
+          languages: [{
+            language: "en", headline: "Apartment in Limassol", subline: "Limassol · 95 m²",
+            price: "€250,000", cta_title: "Book a viewing", cta_button: "Contact us",
+            caption: "Close to the sea.", hashtags: ["#limassol"],
+            alt_texts: ["Apartment exterior", "Apartment interior", "Book a viewing"],
+          }],
+        };
+      },
+    },
+    renderer: {
+      async render(html, { width, height }) {
+        assert.match(html, /data:image\/jpeg;base64,/);
+        return new Uint8Array(await sharp({ create: { width, height, channels: 3, background: "#7a8b9c" } }).png().toBuffer());
+      },
+      async close() {},
+    },
+  });
+  const result = await objects("E2E");
+  assert.deepEqual(result.items.map(({ id }) => id), ["E2E"]);
+  const { offer, photos_failed } = await importObject(result.items[0].id, 201, { languages: ["en"] });
+  assert.equal(photos_failed, 0);
+  assert.equal(offer.theme_design_id, VIDORO_THEME_ID);
+  const { generation } = await json<{ generation: { id: string } }>("POST", `/api/offers/${offer.id}/generate`, undefined, 202);
+  const deadline = Date.now() + 10_000;
+  for (;;) {
+    const current = await json<{ status: string; error: string | null }>("GET", `/api/generations/${generation.id}`);
+    if (current.status === "done") break;
+    assert.notEqual(current.status, "failed", current.error ?? "generation failed");
+    assert.ok(Date.now() < deadline, `Generation is still ${current.status}`);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  const carousels = await json<{ id: string; status: string; language: string }[]>("GET", `/api/offers/${offer.id}/carousels`);
+  assert.equal(carousels.length, 1);
+  const [carousel] = carousels;
+  assert.equal(carousel.status, "draft");
+  assert.equal(carousel.language, "en");
+  const path = `/api/carousels/${carousel.id}/export`;
+  assert.equal((await call("GET", path)).status, 409);
+  await json("PUT", `/api/carousels/${carousel.id}`, { status: "approved" });
+  const response = await call("GET", path);
+  if (response.status !== 200) assert.fail(`GET ${path}: ${response.status} ${await response.text()}`);
+  assert.equal(response.headers.get("content-type"), "application/zip");
+  const files = unzipSync(new Uint8Array(await response.arrayBuffer()));
+  assert.deepEqual(Object.keys(files).sort(), ["alt-texts.txt", "caption.txt", "slide-01.jpg", "slide-02.jpg", "slide-03.jpg"]);
+  for (const [name, bytes] of Object.entries(files).filter(([name]) => name.endsWith(".jpg"))) {
+    const { width, height, format } = await sharp(bytes).metadata();
+    assert.deepEqual([width, height, format], [1080, 1350, "jpeg"], name);
+  }
+  assert.equal(new TextDecoder().decode(files["caption.txt"]).trim(), "Close to the sea.\n\n#limassol");
+  assert.equal(new TextDecoder().decode(files["alt-texts.txt"]).trim(), "01: Apartment exterior\n02: Apartment interior\n03: Book a viewing");
+});
 
 // ── Not configured ──────────────────────────────────────────────────────
 
@@ -362,10 +432,10 @@ test("when VIDORO is unavailable, importing answers 502 and creates no offer", a
   assert.deepEqual(await json("GET", "/api/offers"), []);
 });
 
-test("importing a VIDORO object with 25 photos creates an offer with its mapped fields, its first 20 photos as uploads in VIDORO order, all four languages and the Estate theme", async (t) => {
+test("importing a VIDORO object with 25 photos creates an offer with its mapped fields, its first 20 photos as uploads in VIDORO order, all four languages and the VIDORO Night theme", async (t) => {
   const vidoro = fakeVidoro(LKV, HAL);
   const { json, createTheme, importObject, assertPhotosFrom } = await startApp(t, vidoro.client);
-  // A newer theme lists first; the import still prefers the one named Estate.
+  // A newer theme lists first; the import still prefers the built-in VIDORO Night theme.
   const agency = await createTheme("Agency look");
   assert.equal((await json<Theme[]>("GET", "/api/themes"))[0].id, agency);
 
@@ -390,7 +460,7 @@ test("importing a VIDORO object with 25 photos creates an offer with its mapped 
     cta: "",
     contact: "",
     languages: ALL_LANGUAGES,
-    theme_design_id: ESTATE_ID,
+    theme_design_id: VIDORO_THEME_ID,
     brand_kit_id: null,
   });
 
@@ -519,7 +589,7 @@ test("importing again updates the CRM fields of the same offer and keeps the use
   assert.equal(again.offer.title, "Sea-view villa in Pernera, reduced");
   assert.equal(again.offer.price, 455000);
   assert.deepEqual(pick(again.offer, Object.keys(edits)), edits, "the user's edits stay");
-  assert.equal(again.offer.theme_design_id, ESTATE_ID);
+  assert.equal(again.offer.theme_design_id, VIDORO_THEME_ID);
   assert.notEqual(again.offer.updated_at, "2000-01-01 00:00:00", "updated_at moves");
   assert.equal(vidoro.photoCalls.length, downloads, "no photo was downloaded again");
 

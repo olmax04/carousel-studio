@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { crc32, deflateSync } from "node:zlib";
+import { VIDORO_LIGHT_THEME_ID, VIDORO_THEME_ID } from "../shared/carousel-theme-ids";
 import { createServerApp } from "./app";
 import { failInterruptedGenerations } from "./carousel/generations";
 import { GenerationError, type CarouselGenerator, type GenerationInput, type Language, type Plan, type PlanTexts } from "./carousel/generator";
@@ -419,46 +420,48 @@ function span(position: unknown, size: unknown, scale: unknown, origin: unknown,
   return [start, start + length];
 }
 
-test("every text in the Estate theme stays inside the 80 px safe zone, every object has a unique layer id and all pipeline fields are present", async (t) => {
-  const { db, json } = await startApp(t);
-  await seedThemes(db);
-  const estate = await estateTheme(json);
-  const design = await json<Design>("GET", `/api/designs/${estate.id}`);
-  assert.equal(design.width, 1080);
-  assert.equal(design.height, 1350);
+for (const theme of ["Estate", VIDORO_THEME_ID, VIDORO_LIGHT_THEME_ID]) {
+  test(`${theme}: text fits the 80 px safe zone; layer IDs are unique and pipeline fields exist`, async (t) => {
+    const { db, json } = await startApp(t);
+    await seedThemes(db);
+    const id = theme === "Estate" ? (await estateTheme(json)).id : theme;
+    const design = await json<Design>("GET", `/api/designs/${id}`);
+    assert.equal(design.width, 1080);
+    assert.equal(design.height, 1350);
 
-  const byRole = new Map<string, FabricObject[]>();
-  for (const page of design.pages) {
-    const objects = (JSON.parse(page.canvas_json).objects ?? []) as FabricObject[];
-    byRole.set(page.title.toLowerCase(), objects);
+    const byRole = new Map<string, FabricObject[]>();
+    for (const page of design.pages) {
+      const objects = (JSON.parse(page.canvas_json).objects ?? []) as FabricObject[];
+      byRole.set(page.title.toLowerCase(), objects);
 
-    const layerIds = objects.map((object) => object.layerId);
-    assert.ok(layerIds.every((id) => typeof id === "string" && id.length > 0), `${page.title}: every object has a layerId`);
-    assert.equal(new Set(layerIds).size, layerIds.length, `${page.title}: layer ids are unique`);
+      const layerIds = objects.map((object) => object.layerId);
+      assert.ok(layerIds.every((id) => typeof id === "string" && id.length > 0), `${page.title}: every object has a layerId`);
+      assert.equal(new Set(layerIds).size, layerIds.length, `${page.title}: layer ids are unique`);
 
-    for (const object of objects.filter(isText)) {
-      const label = `${page.title}/${object.layerId}`;
-      const [left, right] = span(object.left, object.width, object.scaleX, object.originX, "right");
-      assert.ok(left >= 80, `${label} starts at x=${left}, inside the 80 px side margin`);
-      assert.ok(right <= 1000, `${label} ends at x=${right}, inside the 80 px side margin`);
-      const [top, bottom] = span(object.top, object.height, object.scaleY, object.originY, "bottom");
-      assert.ok(top >= 80, `${label} starts at y=${top}, inside the 80 px top margin`);
-      assert.ok(bottom <= 1270, `${label} ends at y=${bottom}, inside the 80 px bottom margin`);
+      for (const object of objects.filter(isText)) {
+        const label = `${page.title}/${object.layerId}`;
+        const [left, right] = span(object.left, object.width, object.scaleX, object.originX, "right");
+        assert.ok(left >= 80, `${label} starts at x=${left}, inside the 80 px side margin`);
+        assert.ok(right <= 1000, `${label} ends at x=${right}, inside the 80 px side margin`);
+        const [top, bottom] = span(object.top, object.height, object.scaleY, object.originY, "bottom");
+        assert.ok(top >= 80, `${label} starts at y=${top}, inside the 80 px top margin`);
+        assert.ok(bottom <= 1270, `${label} ends at y=${bottom}, inside the 80 px bottom margin`);
+      }
     }
-  }
 
-  const required: Record<string, { text: string[]; image: string[] }> = {
-    cover: { text: ["headline", "subline", "price"], image: ["cover_photo", "logo"] },
-    gallery: { text: [], image: ["left_photo", "right_photo", "logo"] },
-    cta: { text: ["cta_title", "cta_button"], image: ["cta_photo", "logo"] },
-  };
-  for (const [role, fields] of Object.entries(required)) {
-    const objects = byRole.get(role);
-    assert.ok(objects, `Estate has a ${role} page`);
-    for (const name of fields.text) assert.ok(byField(objects, name).some(isText), `${role} has a text field ${name}`);
-    for (const name of fields.image) assert.ok(byField(objects, name).some(isImage), `${role} has an image field ${name}`);
-  }
-});
+    const required: Record<string, { text: string[]; image: string[] }> = {
+      cover: { text: ["headline", "subline", "price"], image: ["cover_photo", "logo"] },
+      gallery: { text: [], image: ["left_photo", "right_photo", "logo"] },
+      cta: { text: ["cta_title", "cta_button"], image: ["cta_photo", "logo"] },
+    };
+    for (const [role, fields] of Object.entries(required)) {
+      const objects = byRole.get(role);
+      assert.ok(objects, `${theme} has a ${role} page`);
+      for (const name of fields.text) assert.ok(byField(objects, name).some(isText), `${role} has a text field ${name}`);
+      for (const name of fields.image) assert.ok(byField(objects, name).some(isImage), `${role} has an image field ${name}`);
+    }
+  });
+}
 
 test("a user template with Cover, Gallery and CTA pages is offered as a theme, a template without a cover page is not", async (t) => {
   const { json, createTheme } = await startApp(t);

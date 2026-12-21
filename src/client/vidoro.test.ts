@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { countLine, importErrorText, objectsPath, summaryMeta, type VidoroSummary } from "./lib/vidoro";
+import { countLine, importErrorText, objectsPath, partialImportText, summaryMeta, type VidoroSummary } from "./lib/vidoro";
 
 const plain = (text: string) => text.replace(/[\u00a0\u202f]/g, " ");
 
@@ -56,4 +56,10 @@ test("an import error names what to do for each status the server answers, and p
   assert.match(importErrorText(503, "VIDORO is not configured"), /VIDORO_API_URL/);
   assert.equal(importErrorText(400, "theme_design_id: the theme must be a template design (GET /api/themes)."),
     "Не удалось импортировать: theme_design_id: the theme must be a template design (GET /api/themes).");
+});
+
+
+test("partial CRM import reports failed photos and tells when there are none to generate from", () => {
+  assert.match(partialImportText(2, 4), /Не удалось загрузить фото из VIDORO: 2.*доступно фото: 4/);
+  assert.match(partialImportText(3, 0), /Без фото карусель не сгенерируется/);
 });

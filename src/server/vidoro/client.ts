@@ -7,6 +7,7 @@ import { resolvePhotoUrl } from "./mapping.js";
 /** An offer as VIDORO answers it. Only offerId is checked; mapping.ts reads the rest defensively. */
 export interface VidoroOffer {
   offerId: string;
+  organizationId?: unknown;
   title?: unknown;
   location?: unknown;
   /** Deal stage: sale-ready, sale-offplan, resale-ready… */
@@ -67,6 +68,7 @@ async function readCapped(response: Response, max: number) {
 
 export function createVidoroClient(config: { apiUrl: string; organizationId?: string }, fetchImpl: typeof fetch = fetch): VidoroClient {
   let listed: { at: number; offers: Promise<VidoroOffer[]> } | null = null;
+  const included = (offer: VidoroOffer) => !config.organizationId || offer.organizationId === config.organizationId;
 
   /** JSON from VIDORO; null for a 404 when `missing` allows it. */
   async function getJson(url: string, { missing = false } = {}): Promise<unknown> {
@@ -90,7 +92,7 @@ export function createVidoroClient(config: { apiUrl: string; organizationId?: st
     if (config.organizationId) url.searchParams.set("organizationId", config.organizationId);
     const data = await getJson(url.href);
     if (!Array.isArray(data)) throw new VidoroUnavailableError("VIDORO did not answer a list of offers.");
-    return data.filter(isOffer);
+    return data.filter(isOffer).filter(included);
   }
 
   return {
@@ -111,7 +113,7 @@ export function createVidoroClient(config: { apiUrl: string; organizationId?: st
       const data = await getJson(`${config.apiUrl}/offers/${encodeURIComponent(id)}`, { missing: true });
       if (data === null) return null;
       if (!isOffer(data)) throw new VidoroUnavailableError("VIDORO did not answer an offer.");
-      return data;
+      return included(data) ? data : null;
     },
 
     async fetchPhoto(raw) {

@@ -60,3 +60,9 @@ export function importErrorText(status: number, message: string): string {
   if (status === 503) return "VIDORO не подключён: задайте VIDORO_API_URL в .env и перезапустите сервер.";
   return `Не удалось импортировать: ${message}`;
 }
+
+
+export function partialImportText(failed: number, available: number): string {
+  return `Оффер сохранён. Не удалось загрузить фото из VIDORO: ${failed}. ` +
+    (available ? `В оффере доступно фото: ${available}.` : "Без фото карусель не сгенерируется.");
+}

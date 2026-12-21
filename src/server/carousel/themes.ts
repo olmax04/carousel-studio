@@ -3,6 +3,7 @@
 // names. Themes are data, edited in the editor like any design; the built-in
 // «Estate» is seeded once and then belongs to the user.
 
+import { VIDORO_LIGHT_THEME_ID, VIDORO_THEME_ID } from "../../shared/carousel-theme-ids.js";
 import type { Database } from "../db.js";
 
 export type Role = "cover" | "gallery" | "cta";
@@ -69,8 +70,8 @@ const LOGO_PLACEHOLDER = `data:image/svg+xml;base64,${Buffer.from(
   `<text x="110" y="54" fill="#ffffff" font-family="sans-serif" font-size="24" letter-spacing="6" text-anchor="middle">LOGO</text></svg>`,
 ).toString("base64")}`;
 
-function photo(layerId: string, fieldName: string, left: number, width: number) {
-  return { type: "Image", layerId, fieldName, src: placeholder(width, H, fieldName.toUpperCase().replace("_", " ")), left, top: 0, width, height: H, scaleX: 1, scaleY: 1, cropX: 0, cropY: 0 };
+function photo(layerId: string, fieldName: string, left: number, width: number, top = 0, height = H) {
+  return { type: "Image", layerId, fieldName, src: placeholder(width, height, fieldName.toUpperCase().replace("_", " ")), left, top, width, height, scaleX: 1, scaleY: 1, cropX: 0, cropY: 0 };
 }
 
 const logo = { type: "Image", layerId: "logo", fieldName: "logo", src: LOGO_PLACEHOLDER, left: 80, top: 1182, width: 220, height: 88, scaleX: 1, scaleY: 1, cropX: 0, cropY: 0 };
@@ -142,21 +143,78 @@ const CTA = {
 };
 
 const ESTATE_PAGES = [
-  { id: `${ESTATE_ID}-cover`, title: "Cover", canvas: COVER },
-  { id: `${ESTATE_ID}-gallery`, title: "Gallery", canvas: GALLERY },
-  { id: `${ESTATE_ID}-cta`, title: "CTA", canvas: CTA },
+  { title: "Cover", canvas: COVER },
+  { title: "Gallery", canvas: GALLERY },
+  { title: "CTA", canvas: CTA },
 ];
 
-/** Inserts the «Estate» theme at startup if it is missing; never overwrites an edited copy. */
+type Palette = { background: string; foreground: string; muted: string; accent: string; onAccent: string };
+const NIGHT: Palette = { background: "#0d1b2a", foreground: "#e2e0d8", muted: "#a9b5cf", accent: "#d08a4a", onAccent: "#0d1b2a" };
+const LIGHT: Palette = { background: "#f4efe6", foreground: "#0d1b2a", muted: "#394c64", accent: "#8f4e24", onAccent: "#ffffff" };
+
+function vidoroPages(p: Palette) {
+  const box = (left: number, top: number, width: number, height: number) => ({ left, top, width, height });
+  const rule = (top: number) => ({ type: "Rect", layerId: "copper-rule", ...box(80, top, 74, 5), fill: p.accent, strokeWidth: 0 });
+  const stamp = () => ({
+    type: "Textbox", layerId: "brand-wordmark", text: "VIDORO", ...box(80, 80, 340, 44),
+    ...INTER, fontSize: 32, fontWeight: "700", charSpacing: 210, fill: p.foreground,
+  });
+  const footerLogo = { ...logo, left: 800, top: 1190, width: 200, height: 80 };
+  return [
+    { title: "Cover", canvas: { background: p.background, objects: [
+      stamp(), rule(130),
+      photo("cover-photo", "cover_photo", 80, 920, 180, 600),
+      text("subline", "subline", "PREDAJ · BRATISLAVA · 85 M²", box(80, 826, 920, 76), {
+        ...INTER, fontSize: 28, fontWeight: "600", lineHeight: 1.15, fill: p.muted, maxLines: 2,
+      }),
+      text("headline", "headline", "Svetlý byt s výhľadom", box(80, 911, 920, 245), {
+        ...INTER, fontSize: 76, fontWeight: "700", lineHeight: 0.99, fill: p.foreground, maxLines: 3,
+      }),
+      text("price", "price", "€250 000", box(80, 1210, 675, 60), {
+        ...INTER, fontSize: 52, fontWeight: "700", fill: p.accent, maxLines: 1,
+      }),
+      footerLogo,
+    ] } },
+    { title: "Gallery", canvas: { background: p.background, objects: [
+      stamp(), rule(130),
+      photo("left-photo", "left_photo", 80, 920, 180, 480),
+      photo("right-photo", "right_photo", 80, 920, 684, 480),
+      footerLogo,
+    ] } },
+    { title: "CTA", canvas: { background: p.background, objects: [
+      stamp(), rule(130),
+      photo("cta-photo", "cta_photo", 80, 920, 180, 565),
+      text("cta-title", "cta_title", "Dohodnite si obhliadku", box(80, 793, 920, 213), {
+        ...INTER, fontSize: 68, fontWeight: "700", lineHeight: 0.99, fill: p.foreground, maxLines: 3,
+      }),
+      { type: "Rect", layerId: "cta-plate", ...box(80, 1030, 600, 94), rx: 12, ry: 12, fill: p.accent, strokeWidth: 0 },
+      text("cta-button", "cta_button", "Napíšte nám", box(104, 1055, 552, 47), {
+        ...INTER, fontSize: 38, fontWeight: "700", textAlign: "center", fill: p.onAccent, maxLines: 1,
+      }),
+      text("contact", "contact", "+421 900 000 000", box(80, 1196, 680, 74), {
+        ...INTER, fontSize: 28, lineHeight: 1.15, fill: p.muted, maxLines: 2,
+      }),
+      footerLogo,
+    ] } },
+  ];
+}
+
+/** Seed built-ins only when missing, so edits survive a restart. */
 export async function seedThemes(db: Database): Promise<void> {
-  const first = JSON.stringify(ESTATE_PAGES[0].canvas);
-  const { changes } = await db.run(
-    "INSERT OR IGNORE INTO designs (id, name, canvas_json, width, height, is_template) VALUES (?, ?, ?, ?, ?, 1)",
-    [ESTATE_ID, "Estate", first, W, H],
-  );
-  if (!changes) return;
-  for (const [index, page] of ESTATE_PAGES.entries()) {
-    await db.run("INSERT OR IGNORE INTO pages (id, design_id, title, canvas_json, sort_order) VALUES (?, ?, ?, ?, ?)",
-      [page.id, ESTATE_ID, page.title, JSON.stringify(page.canvas), index]);
+  const builtIns = [
+    { id: ESTATE_ID, name: "Estate", pages: ESTATE_PAGES },
+    { id: VIDORO_THEME_ID, name: "VIDORO · Night", pages: vidoroPages(NIGHT) },
+    { id: VIDORO_LIGHT_THEME_ID, name: "VIDORO · Light", pages: vidoroPages(LIGHT) },
+  ];
+  for (const { id, name, pages } of builtIns) {
+    const { changes } = await db.run(
+      "INSERT OR IGNORE INTO designs (id, name, canvas_json, width, height, is_template) VALUES (?, ?, ?, ?, ?, 1)",
+      [id, name, JSON.stringify(pages[0].canvas), W, H],
+    );
+    if (!changes) continue;
+    for (const [index, page] of pages.entries()) {
+      await db.run("INSERT OR IGNORE INTO pages (id, design_id, title, canvas_json, sort_order) VALUES (?, ?, ?, ?, ?)",
+        [`${id}-${page.title.toLowerCase()}`, id, page.title, JSON.stringify(page.canvas), index]);
+    }
   }
 }

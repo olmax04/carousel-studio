@@ -3,6 +3,7 @@
 // an object became, so importing it again refreshes that offer.
 
 import { createRoute, z, type OpenAPIHono } from "@hono/zod-openapi";
+import { preferredVidoroTheme } from "../../shared/carousel-theme-ids.js";
 import { MAX_PHOTOS } from "../carousel/generations.js";
 import { OfferBodySchema, OfferSchema, THEME_NOT_TEMPLATE, insertOffer, toOffer, type OfferRow } from "../carousel/routes.js";
 import { isTemplateDesign, listThemes } from "../carousel/themes.js";
@@ -91,10 +92,10 @@ export function mountVidoroRoutes(app: OpenAPIHono, { db, storage, vidoro }: Vid
     return { photos, failed: sources.length - photos.length };
   }
 
-  /** The theme a new offer gets: the one named Estate, else the newest. */
+  /** New CRM imports start in the VIDORO theme, if available. */
   async function defaultTheme() {
     const themes = await listThemes(db);
-    return (themes.find((theme) => /estate/i.test(theme.name)) ?? themes[0])?.id;
+    return preferredVidoroTheme(themes)?.id;
   }
 
   app.openapi(createRoute({
@@ -130,8 +131,8 @@ export function mountVidoroRoutes(app: OpenAPIHono, { db, storage, vidoro }: Vid
     method: "post",
     path: "/api/vidoro/objects/{id}/import",
     summary: "Import a VIDORO object as an offer, or refresh the offer it was imported as",
-    description: `A new offer gets the object's fields, its first ${MAX_PHOTOS} photos as uploads, the theme given (default: the one named Estate, ` +
-      "else the newest) and the languages given (default: all four). Importing again updates only the fields VIDORO knows; the photos are " +
+    description: `A new offer gets the object's fields, its first ${MAX_PHOTOS} photos as uploads, the theme given (default: VIDORO Night, then Estate, ` +
+      "then the newest) and the languages given (default: all four). Importing again updates only the fields VIDORO knows; the photos are " +
       "downloaded again only when VIDORO's list changed or the last download was incomplete, and the theme and languages change only when given.",
     request: {
       params: z.object({ id: z.string() }),
