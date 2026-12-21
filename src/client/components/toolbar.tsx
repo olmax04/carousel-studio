@@ -9,6 +9,7 @@ import {
   Save,
   ChevronDown,
   Home,
+  ArrowLeft,
   RotateCcw,
   FileText,
   Image as ImageIcon,
@@ -21,7 +22,7 @@ import {
   MAX_CANVAS_SIDE,
 } from "../context";
 
-export function Toolbar() {
+export function Toolbar({ returnOffer }: { returnOffer?: string | null }) {
   const {
     canvasWidth,
     canvasHeight,
@@ -117,11 +118,12 @@ export function Toolbar() {
       <div class="editor-toolbar-title flex items-center gap-3">
         <button
           class="btn btn-ghost btn-icon"
-          onClick={() => navigate("/")}
-          title="Back to designs"
-          aria-label="Back to designs"
+          disabled={!!returnOffer && saveStatus !== "saved"}
+          onClick={() => navigate(returnOffer ? `/offers/${returnOffer}` : "/")}
+          title={returnOffer ? (saveStatus === "saved" ? "Вернуться к офферу" : "Сначала сохраните слайды") : "Back to designs"}
+          aria-label={returnOffer ? "Вернуться к офферу" : "Back to designs"}
         >
-          <Home size={16} />
+          {returnOffer ? <ArrowLeft size={16} /> : <Home size={16} />}
         </button>
         {activeDesign && (
           <div class="flex min-w-0 items-baseline gap-2">

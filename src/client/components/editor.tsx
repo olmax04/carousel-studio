@@ -8,7 +8,7 @@ import { LeftSidebar } from "./left-sidebar";
 import { RightSidebar } from "./right-sidebar";
 import { PagesBar } from "./pages-bar";
 
-export function Editor() {
+export function Editor({ returnOffer }: { returnOffer?: string | null }) {
   const {conflict, resolveConflict, pages, selectedObject} = useEditor();
   const [mobilePanel, setMobilePanel] = useState<"tools" | "properties" | null>(null);
   function layerLabel(selection: string | null) {
@@ -22,7 +22,7 @@ export function Editor() {
   }
   return (
     <div class="flex flex-col h-full w-full">
-      <Toolbar />
+      <Toolbar returnOffer={returnOffer} />
       {conflict && <div class="flex items-center gap-2 px-3 py-2 text-label" role="alert">
         {conflict.removed ? <span>{conflict.page.title} was deleted while you had edits.</span> : <span>Overlapping edits on {conflict.page.title}: {conflict.layers.map(id => layerLabel(conflict.page.id + ":" + id) || id).join(", ") || "page changed"}.</span>}
         {conflict.layers.map(id => {

@@ -17,3 +17,14 @@ export function parseRoute(path: string): Route {
   if (design) return { name: "design", id: design[1] };
   return { name: "home" };
 }
+
+
+export const routeSearch = (path: string) => path.includes("?") ? path.slice(path.indexOf("?")) : "";
+
+function oneParam(search: string, key: string, pattern: RegExp): string | null {
+  const values = new URLSearchParams(search).getAll(key);
+  return values.length === 1 && pattern.test(values[0]) ? values[0] : null;
+}
+
+export const previewVidoroId = (search: string) => oneParam(search, "vidoro", /^[A-Za-z0-9][A-Za-z0-9._-]{0,119}$/);
+export const editorOfferId = (search: string) => oneParam(search, "offer", /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i);

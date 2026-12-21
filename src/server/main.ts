@@ -31,7 +31,7 @@ const generator = config.anthropicApiKey
 const vidoro = config.vidoro ? createVidoroClient(config.vidoro) : undefined;
 const app = createServerApp({
   db, storage, renderer, generator, vidoro,
-  config: { openrouterApiKey: config.openrouterApiKey, carouselModel: config.carouselModel },
+  config: { openrouterApiKey: config.openrouterApiKey, carouselModel: config.carouselModel, crmEmbedOrigin: config.crmEmbedOrigin },
 });
 
 // After `pnpm build` the same server hosts the editor; in dev, Vite does.

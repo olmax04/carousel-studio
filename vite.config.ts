@@ -1,14 +1,15 @@
 import { fileURLToPath } from "node:url";
-import { defineConfig } from "vite";
+import { defineConfig, loadEnv } from "vite";
 import preact from "@preact/preset-vite";
 import tailwindcss from "@tailwindcss/vite";
+import { framePolicy, localCrmOrigin } from "./src/shared/crm-embed";
 import { fontSubsets } from "./scripts/font-subsets.mjs";
 
 // An absolute file path: dev pre-bundling (esbuild) reads "/src/..." as a path
 // from the filesystem root, so a root-relative alias only works in `vite build`.
 const jspdfOptional = fileURLToPath(new URL("./src/client/lib/jspdf-optional.ts", import.meta.url));
 
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
   plugins: [fontSubsets(), preact(), tailwindcss()],
   build: { outDir: "dist" },
   resolve: {
@@ -24,6 +25,9 @@ export default defineConfig({
     },
   },
   server: {
+    headers: {
+      "Content-Security-Policy": framePolicy(localCrmOrigin(loadEnv(mode, process.cwd(), "VIDORO_CRM_EMBED_ORIGIN").VIDORO_CRM_EMBED_ORIGIN)),
+    },
     // The API keeps its SQLite file and uploads inside this root. Without
     // this, every save writes the SQLite WAL, vite reloads the page, and the
     // editor loses its selection and any half-typed edit.
@@ -32,4 +36,4 @@ export default defineConfig({
       "/api": "http://127.0.0.1:8787",
     },
   },
-});
+}));

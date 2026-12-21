@@ -95,3 +95,11 @@ test("a VIDORO_API_URL that is not an http(s) address is refused by name", async
     await assert.rejects(async () => loadConfig({ VIDORO_API_URL: value }), /VIDORO_API_URL/, `refuses ${JSON.stringify(value)}`);
   }
 });
+
+test("the Studio iframe allows one explicitly configured development CRM origin only", async () => {
+  assert.equal((await loadConfig({})).crmEmbedOrigin, undefined);
+  assert.equal((await loadConfig({ VIDORO_CRM_EMBED_ORIGIN: "http://localhost:3000/" })).crmEmbedOrigin, "http://localhost:3000");
+  for (const input of ["https://crm.vidoro.net", "http://localhost", "http://localhost:3000/offers", "http://user@localhost:3000", "*"]) {
+    await assert.rejects(() => loadConfig({ VIDORO_CRM_EMBED_ORIGIN: input }), /VIDORO_CRM_EMBED_ORIGIN/);
+  }
+});

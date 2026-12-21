@@ -1,3 +1,4 @@
+import { framePolicy, localCrmOrigin } from "../shared/crm-embed.js";
 import { OpenAPIHono, createRoute, z } from "@hono/zod-openapi";
 import type { Database } from "./db.js";
 import { mountDiscovery } from "./discovery.js";
@@ -31,7 +32,7 @@ export interface ServerDeps {
   db: Database;
   storage: Storage;
   renderer: Renderer;
-  config: { openrouterApiKey?: string; carouselModel?: string };
+  config: { openrouterApiKey?: string; carouselModel?: string; crmEmbedOrigin?: string };
   /** Writes carousel plans; absent when ANTHROPIC_API_KEY is not set. */
   generator?: CarouselGenerator;
   /** Reads the VIDORO CRM for the offer import; absent when VIDORO_API_URL is not set. */
@@ -54,7 +55,9 @@ export function createServerApp({ db, storage, renderer, config, generator, vido
   // No sign-in yet, so only the local machine may talk to the API. The Host
   // check stops DNS rebinding; the Origin check stops cross-site form posts.
   // Ports are not compared: the Vite dev proxy forwards localhost:5173.
+  const ancestorPolicy = framePolicy(localCrmOrigin(config.crmEmbedOrigin));
   app.use("*", async (c, next) => {
+    c.header("Content-Security-Policy", ancestorPolicy);
     if (!isLoopback(new URL(c.req.url).hostname)) return c.json({ error: "This server only answers requests for localhost." }, 403);
     const origin = c.req.header("Origin");
     if (origin !== undefined && !["GET", "HEAD", "OPTIONS"].includes(c.req.method) && !isLoopback(originHost(origin))) {

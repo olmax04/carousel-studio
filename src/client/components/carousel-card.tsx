@@ -165,10 +165,10 @@ export function CarouselCard({ carousel, navigate, onChange }: CarouselCardProps
       <div class="flex flex-wrap items-center gap-2">
         <a
           class="btn btn-secondary no-underline"
-          href={`/design/${carousel.design_id}`}
+          href={`/design/${carousel.design_id}?offer=${encodeURIComponent(carousel.offer_id)}`}
           onClick={(e) => {
             e.preventDefault();
-            navigate(`/design/${carousel.design_id}`);
+            navigate(`/design/${carousel.design_id}?offer=${encodeURIComponent(carousel.offer_id)}`);
           }}
         >
           <PenLine size={14} />

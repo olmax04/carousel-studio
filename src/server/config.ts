@@ -1,5 +1,7 @@
 // Server settings from the environment (.env in dev). See .env.example.
 
+import { localCrmOrigin } from "../shared/crm-embed.js";
+
 type Env = Record<string, string | undefined>;
 
 export type StorageConfig =
@@ -16,6 +18,7 @@ export interface Config {
   /** Unset: the carousel pipeline cannot generate (POST /api/offers/{id}/generate answers 503). */
   anthropicApiKey?: string;
   carouselModel: string;
+  crmEmbedOrigin?: string;
   /** Unset: the VIDORO import is off (GET /api/vidoro/objects answers 503). */
   vidoro?: { apiUrl: string; organizationId?: string };
 }
@@ -66,5 +69,6 @@ export async function loadConfig(env: Env): Promise<Config> {
     anthropicApiKey: env.ANTHROPIC_API_KEY || undefined,
     carouselModel: env.CAROUSEL_MODEL || "claude-sonnet-5-5",
     vidoro: vidoroConfig(env),
+    crmEmbedOrigin: localCrmOrigin(env.VIDORO_CRM_EMBED_ORIGIN),
   };
 }

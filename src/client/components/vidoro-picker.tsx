@@ -25,20 +25,20 @@ const photoNote = (count: number) =>
  * «Выбрать из VIDORO»: opens the picker; an import opens the offer it became.
  * canLeave is asked before the picker opens, since an import leaves the current page.
  */
-export function VidoroButton({ navigate, canLeave }: { navigate: (to: string) => void; canLeave?: () => boolean }) {
-  const [open, setOpen] = useState(false);
+export function VidoroButton({ navigate, canLeave, initialId = null }: { navigate: (to: string) => void; canLeave?: () => boolean; initialId?: string | null }) {
+  const [open, setOpen] = useState(!!initialId);
   return (
     <>
       <button type="button" class="btn btn-secondary" aria-label="Выбрать из VIDORO" onClick={() => { if (!canLeave || canLeave()) setOpen(true); }}>
         <Import size={16} />
         <span><span class="max-sm:hidden">Выбрать из </span>VIDORO</span>
       </button>
-      {open && <VidoroPicker navigate={navigate} onClose={() => setOpen(false)} />}
+      {open && <VidoroPicker exactId={initialId} navigate={navigate} onClose={() => setOpen(false)} />}
     </>
   );
 }
 
-function VidoroPicker({ navigate, onClose }: { navigate: (to: string) => void; onClose: () => void }) {
+function VidoroPicker({ navigate, onClose, exactId }: { navigate: (to: string) => void; onClose: () => void; exactId: string | null }) {
   const [query, setQuery] = useState("");
   const [listing, setListing] = useState<Listing>({ state: "loading" });
   const [attempt, setAttempt] = useState(0);
@@ -54,7 +54,7 @@ function VidoroPicker({ navigate, onClose }: { navigate: (to: string) => void; o
 
   useEffect(() => {
     const opener = document.activeElement as HTMLElement | null;
-    searchInput.current?.focus();
+    (searchInput.current ?? panel.current)?.focus();
     return () => opener?.focus();
   }, []);
 
@@ -74,8 +74,10 @@ function VidoroPicker({ navigate, onClose }: { navigate: (to: string) => void; o
   useEffect(() => {
     let active = true;
     const timer = setTimeout(() => {
-      api<{ items: VidoroSummary[]; total: number }>("GET", objectsPath(query))
-        .then(({ items, total }) => { if (active) setListing({ state: "ready", items, total }); })
+      const request = exactId
+        ? api<VidoroSummary>("GET", `/api/vidoro/objects/${encodeURIComponent(exactId)}`).then((item) => ({ items: [item], total: 1 }))
+        : api<{ items: VidoroSummary[]; total: number }>("GET", objectsPath(query));
+      request.then(({ items, total }) => { if (active) setListing({ state: "ready", items, total }); })
         .catch((e: Error) => {
           if (!active) return;
           setListing(e instanceof ApiError && e.status === 503 ? { state: "off" } : { state: "error", message: e.message });
@@ -86,7 +88,7 @@ function VidoroPicker({ navigate, onClose }: { navigate: (to: string) => void; o
       active = false;
       clearTimeout(timer);
     };
-  }, [query, attempt]);
+  }, [query, attempt, exactId]);
 
   // The search field is gone when VIDORO is not configured: focus stays in the dialog.
   useEffect(() => {
@@ -122,9 +124,9 @@ function VidoroPicker({ navigate, onClose }: { navigate: (to: string) => void; o
     return () => document.removeEventListener("keydown", onKeyDown);
   }, [importing, onClose]);
 
-  const openOffer = (offer: Offer) => {
+  const openOffer = (id: string) => {
     onClose();
-    navigate(`/offers/${offer.id}`);
+    navigate(`/offers/${encodeURIComponent(id)}`);
   };
 
   const importObject = async (item: VidoroSummary) => {
@@ -138,7 +140,7 @@ function VidoroPicker({ navigate, onClose }: { navigate: (to: string) => void; o
         setPartial({ offer: result.offer, failed: result.photos_failed, item: { ...item, imported_offer_id: result.offer.id } });
         setAttempt((n) => n + 1);
       } else {
-        openOffer(result.offer);
+        openOffer(result.offer.id);
       }
     } catch (e) {
       setImportError(e instanceof ApiError ? importErrorText(e.status, e.message) : `Не удалось импортировать: ${(e as Error).message}`);
@@ -186,6 +188,9 @@ function VidoroPicker({ navigate, onClose }: { navigate: (to: string) => void; o
         ) : (
           <>
             <div class="shrink-0 flex flex-col sm:flex-row sm:items-end gap-3 px-4 pt-3 pb-2">
+              {exactId ? (
+                <p class="flex-1 min-w-0 text-body-sm text-muted m-0">Оффер из CRM: <strong>{exactId}</strong></p>
+              ) : (
               <div class="flex-1 min-w-0">
                 <label class="field-label" for="vidoro-search">Поиск</label>
                 <div class="relative">
@@ -202,6 +207,7 @@ function VidoroPicker({ navigate, onClose }: { navigate: (to: string) => void; o
                   />
                 </div>
               </div>
+              )}
               <div class="sm:w-56">
                 <label class="field-label" for="vidoro-theme">Тема новых офферов</label>
                 <select
@@ -228,7 +234,7 @@ function VidoroPicker({ navigate, onClose }: { navigate: (to: string) => void; o
                 <p class="text-body-sm text-foreground m-0" role="status">{partialImportText(partial.failed, partial.offer.photos.length)}</p>
                 <div class="flex flex-wrap gap-2 mt-2">
                   <button type="button" class="btn btn-secondary" disabled={!!importing} onClick={() => importObject(partial.item)}>Повторить загрузку фото</button>
-                  <button type="button" class="btn btn-primary" disabled={!!importing} onClick={() => openOffer(partial.offer)}>Открыть оффер</button>
+                  <button type="button" class="btn btn-primary" disabled={!!importing} onClick={() => openOffer(partial.offer.id)}>Открыть оффер</button>
                 </div>
               </div>
             )}
@@ -262,6 +268,12 @@ function VidoroPicker({ navigate, onClose }: { navigate: (to: string) => void; o
                       </div>
                       <div class="w-full sm:w-auto shrink-0 flex sm:flex-col items-center sm:items-end justify-end gap-x-3 gap-y-1">
                         {imported && <span class="text-fine text-success">Уже импортирован</span>}
+                        {exactId && item.imported_offer_id && (
+                          <button type="button" class="btn btn-primary" disabled={!!importing}
+                            onClick={() => openOffer(item.imported_offer_id!)}>
+                            Открыть оффер
+                          </button>
+                        )}
                         <button
                           type="button"
                           class="btn btn-secondary"

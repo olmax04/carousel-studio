@@ -323,3 +323,9 @@ Contributions are welcome — open an issue or submit a PR.
 ## License
 
 MIT
+
+### Carousel Studio внутри оффера VIDORO (локальная проверка)
+
+CRM в dev на `http://localhost:3000` может открыть Studio внутри карточки выбранного оффера. Задайте в Studio `VIDORO_CRM_EMBED_ORIGIN=http://localhost:3000`; в CRM задайте `NEXT_PUBLIC_LOCAL_CAROUSEL_STUDIO_URL=http://127.0.0.1:8787` (Docker) или `http://127.0.0.1:5173` (Vite с `--host 127.0.0.1`). В обычной конфигурации Studio не встраивается никуда. Встраивание по `localhost`/ `127.0.0.1` не является авторизацией для общей выкладки: держите оба сервиса локально.
+
+Ссылка из CRM несёт только публичный код, например `/offers/new?vidoro=HAL-014`. Studio показывает точный объект и ничего не импортирует, пока оператор не подтвердит действие. Из редактора есть возврат к этому офферу после сохранения слайдов.

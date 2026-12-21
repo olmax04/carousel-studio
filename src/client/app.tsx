@@ -2,6 +2,7 @@ import { EditorContext } from "./context";
 import { useCanvasState } from "./hooks/use-canvas";
 import { useDesigns } from "./hooks/use-designs";
 import { useBrandKits } from "./hooks/use-brand-kits";
+import { editorOfferId, previewVidoroId } from "./lib/routes";
 import { useRouter } from "./hooks/use-router";
 import { Editor } from "./components/editor";
 import { Home } from "./components/home";
@@ -12,7 +13,7 @@ import { DragPreviews } from "./lib/drag-previews";
 import { useEffect, useMemo, useRef } from "preact/hooks";
 
 export function App() {
-  const { navigate, route, designId } = useRouter();
+  const { navigate, route, designId, search } = useRouter();
   const saveSchedulerRef = useRef<(immediate?: boolean) => void>(() => {});
   const dragPreviews = useMemo(() => new DragPreviews(() => {}), [designId]);
   useEffect(() => () => dragPreviews.dispose(), [dragPreviews]);
@@ -71,7 +72,8 @@ export function App() {
   if (route.name === "offers") return <OffersList navigate={navigate} />;
   if (route.name === "offer-new" || route.name === "offer") {
     const offerId = route.name === "offer" ? route.id : null;
-    return <OfferPage key={offerId ?? "new"} offerId={offerId} navigate={navigate} />;
+    const sourceId = offerId ? null : previewVidoroId(search);
+    return <OfferPage key={offerId ?? sourceId ?? "new"} offerId={offerId} sourceId={sourceId} navigate={navigate} />;
   }
 
   // Fabric measures text during construction. Load fonts before mounting any canvas.
@@ -112,7 +114,7 @@ export function App() {
 
   return (
     <EditorContext.Provider value={contextValue}>
-      <Editor />
+      <Editor returnOffer={editorOfferId(search)} />
     </EditorContext.Provider>
   );
 }

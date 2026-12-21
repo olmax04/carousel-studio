@@ -128,6 +128,33 @@ export function mountVidoroRoutes(app: OpenAPIHono, { db, storage, vidoro }: Vid
   });
 
   app.openapi(createRoute({
+    method: "get",
+    path: "/api/vidoro/objects/{id}",
+    summary: "Preview exactly one VIDORO listing before importing it",
+    request: { params: z.object({ id: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,119}$/) }) },
+    responses: {
+      200: json(SummarySchema),
+      400: error("Invalid offer code"),
+      404: error("VIDORO does not know the id"),
+      502: error("VIDORO is unreachable or answered something unusable"),
+      503: error("VIDORO_API_URL is not set"),
+    },
+  }), async (c) => {
+    if (!vidoro) return c.json({ error: NOT_CONFIGURED }, 503);
+    const { id } = c.req.valid("param");
+    let source: VidoroOffer | null;
+    try {
+      source = await vidoro.getOffer(id);
+    } catch (failure) {
+      if (failure instanceof VidoroUnavailableError) return c.json({ error: failure.message }, 502);
+      throw failure;
+    }
+    if (!source || source.offerId !== id) return c.json({ error: "VIDORO has no matching object." }, 404);
+    const imported = await db.get<{ offer_id: string }>("SELECT offer_id FROM vidoro_imports WHERE vidoro_id = ?", [id]);
+    return c.json({ ...toSummary(source), imported_offer_id: imported?.offer_id ?? null }, 200);
+  });
+
+  app.openapi(createRoute({
     method: "post",
     path: "/api/vidoro/objects/{id}/import",
     summary: "Import a VIDORO object as an offer, or refresh the offer it was imported as",

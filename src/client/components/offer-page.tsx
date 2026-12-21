@@ -62,7 +62,7 @@ function Section({ title, children }: { title: string; children: ComponentChildr
   );
 }
 
-export function OfferPage({ offerId, navigate }: { offerId: string | null; navigate: (to: string) => void }) {
+export function OfferPage({ offerId, sourceId = null, navigate }: { offerId: string | null; sourceId?: string | null; navigate: (to: string) => void }) {
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [form, setForm] = useState<OfferFormState>(emptyOfferForm);
@@ -185,7 +185,7 @@ export function OfferPage({ offerId, navigate }: { offerId: string | null; navig
           ) : (
             dirty && <span class="text-fine text-muted">Есть несохранённые изменения</span>
           )}
-          {!offerId && <VidoroButton navigate={navigate} canLeave={canLeave} />}
+          {!offerId && <VidoroButton initialId={sourceId} navigate={navigate} canLeave={canLeave} />}
           <button
             type="submit"
             form="offer-form"

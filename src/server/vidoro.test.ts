@@ -759,3 +759,18 @@ test("an offer deleted while its re-import downloads photos answers 410, not 409
   assert.equal(typeof (JSON.parse(text) as { error: string }).error, "string");
   assert.deepEqual(await json("GET", "/api/offers"), []);
 });
+
+test("a CRM deep link resolves exactly one offer without loading the catalogue or importing it", async (t) => {
+  const mock = fakeVidoro(LKV, HAL);
+  const { json, importObject } = await startApp(t, mock.client);
+  const first = await json<Summary>("GET", "/api/vidoro/objects/HAL-014");
+  assert.equal(first.id, "HAL-014");
+  assert.equal(first.imported_offer_id, null);
+  assert.equal(mock.lookups, 1);
+  assert.equal(mock.photoCalls.length, 0);
+  assert.deepEqual(await json("GET", "/api/offers"), []);
+  const { offer } = await importObject("HAL-014", 201);
+  const second = await json<Summary>("GET", "/api/vidoro/objects/HAL-014");
+  assert.equal(second.imported_offer_id, offer.id);
+  await json("GET", "/api/vidoro/objects/unknown", undefined, 404);
+});
