@@ -8,6 +8,8 @@ import { VIDORO_LIGHT_THEME_ID, VIDORO_THEME_ID } from "../shared/carousel-theme
 import { createServerApp } from "./app";
 import { failInterruptedGenerations } from "./carousel/generations";
 import { GenerationError, type CarouselGenerator, type GenerationInput, type Language, type Plan, type PlanTexts } from "./carousel/generator";
+import { LIMESTONE_THEME_ID, OBSIDIAN_THEME_ID } from "./carousel/luxury-themes";
+import { ROCS_OFFER_ID, ROCS_SIGNATURE_ID } from "./carousel/rocs-themes";
 import { seedThemes } from "./carousel/themes";
 import { openDatabase } from "./db";
 import { createLocalStorage } from "./storage/local";
@@ -420,7 +422,8 @@ function span(position: unknown, size: unknown, scale: unknown, origin: unknown,
   return [start, start + length];
 }
 
-for (const theme of ["Estate", VIDORO_THEME_ID, VIDORO_LIGHT_THEME_ID]) {
+const NATIVE_WORDMARK_THEMES = new Set([LIMESTONE_THEME_ID, OBSIDIAN_THEME_ID, ROCS_SIGNATURE_ID, ROCS_OFFER_ID]);
+for (const theme of ["Estate", VIDORO_THEME_ID, VIDORO_LIGHT_THEME_ID, ...NATIVE_WORDMARK_THEMES]) {
   test(`${theme}: text fits the 80 px safe zone; layer IDs are unique and pipeline fields exist`, async (t) => {
     const { db, json } = await startApp(t);
     await seedThemes(db);
@@ -458,7 +461,10 @@ for (const theme of ["Estate", VIDORO_THEME_ID, VIDORO_LIGHT_THEME_ID]) {
       const objects = byRole.get(role);
       assert.ok(objects, `${theme} has a ${role} page`);
       for (const name of fields.text) assert.ok(byField(objects, name).some(isText), `${role} has a text field ${name}`);
-      for (const name of fields.image) assert.ok(byField(objects, name).some(isImage), `${role} has an image field ${name}`);
+      for (const name of fields.image) {
+        if (name === "logo" && NATIVE_WORDMARK_THEMES.has(theme)) continue;
+        assert.ok(byField(objects, name).some(isImage), `${role} has an image field ${name}`);
+      }
     }
   });
 }

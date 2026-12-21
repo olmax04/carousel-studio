@@ -5,6 +5,8 @@
 
 import { VIDORO_LIGHT_THEME_ID, VIDORO_THEME_ID } from "../../shared/carousel-theme-ids.js";
 import type { Database } from "../db.js";
+import { luxuryThemes } from "./luxury-themes.js";
+import { rocsThemes } from "./rocs-themes.js";
 
 export type Role = "cover" | "gallery" | "cta";
 export const ROLES: Role[] = ["cover", "gallery", "cta"];
@@ -205,6 +207,8 @@ export async function seedThemes(db: Database): Promise<void> {
     { id: ESTATE_ID, name: "Estate", pages: ESTATE_PAGES },
     { id: VIDORO_THEME_ID, name: "VIDORO · Night", pages: vidoroPages(NIGHT) },
     { id: VIDORO_LIGHT_THEME_ID, name: "VIDORO · Light", pages: vidoroPages(LIGHT) },
+    ...luxuryThemes(),
+    ...rocsThemes(),
   ];
   for (const { id, name, pages } of builtIns) {
     const { changes } = await db.run(
