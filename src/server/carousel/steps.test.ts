@@ -8,7 +8,9 @@ import { crc32, deflateSync } from "node:zlib";
 import { createServerApp } from "../app";
 import { openDatabase } from "../db";
 import { createLocalStorage } from "../storage/local";
+import { ESTATE_ID, THEME_FAMILIES } from "../../shared/carousel-theme-ids";
 import type { CaptionStepInput, CaptionTexts, CarouselGenerator, Language, PhotoPlan, PhotosStepInput, SlideTexts, StepGenerator, TextsStepInput } from "./generator";
+import { seedThemes } from "./themes";
 
 // The approval flow through its routes: in-memory SQLite, local uploads and a
 // fake StepGenerator standing in for Claude.
@@ -141,23 +143,24 @@ async function startApp(t: TestContext, options: { steps?: StepGenerator | null;
     assert.equal(res.status, status, `${method} ${path} answered ${res.status}: ${text}`);
     return JSON.parse(text) as T;
   }
-  async function createTheme() {
-    const created = await json<{ id: string }>("POST", "/api/designs", { name: "Theme", width: 1080, height: 1350, canvas_json: JSON.stringify(THEME_PAGES[0].canvas) });
+  async function createTheme(pages: { title: string; canvas: unknown }[] = THEME_PAGES, height = 1350) {
+    const created = await json<{ id: string }>("POST", "/api/designs", { name: "Theme", width: 1080, height, canvas_json: JSON.stringify(pages[0].canvas) });
     const design = await json<{ pages: { id: string }[] }>("GET", `/api/designs/${created.id}`);
-    await json("PUT", `/api/pages/${design.pages[0].id}`, { title: THEME_PAGES[0].title });
-    for (const page of THEME_PAGES.slice(1)) await json("POST", `/api/designs/${created.id}/pages`, { title: page.title, canvas_json: JSON.stringify(page.canvas) });
+    await json("PUT", `/api/pages/${design.pages[0].id}`, { title: pages[0].title });
+    for (const page of pages.slice(1)) await json("POST", `/api/designs/${created.id}/pages`, { title: page.title, canvas_json: JSON.stringify(page.canvas) });
     await json("PUT", `/api/designs/${created.id}`, { is_template: true });
     return created.id;
   }
-  async function offerFor(languages: Language[], photoCount = 6) {
-    const theme_design_id = await createTheme();
+  async function offerFor(languages: Language[], photoCount = 6,
+    options: { theme_design_id?: string; format?: "4:5" | "3:4"; seamless?: boolean } = {}) {
+    const theme_design_id = options.theme_design_id ?? await createTheme();
     const photos: string[] = [];
     for (let i = 0; i < photoCount; i++) {
       const form = new FormData();
       form.append("file", new File([png(300 + i * 10, 400)], `p${i}.png`, { type: "image/png" }));
       photos.push((await json<{ url: string }>("POST", "/api/uploads", form)).url);
     }
-    const res = await call("POST", "/api/offers", { ...OFFER, photos, languages, theme_design_id, brand_kit_id: null });
+    const res = await call("POST", "/api/offers", { ...OFFER, photos, languages, theme_design_id, brand_kit_id: null, format: options.format, seamless: options.seamless });
     const text = await res.text();
     assert.ok(res.status === 200 || res.status === 201, text);
     return JSON.parse(text) as { id: string; photos: string[]; theme_design_id: string };
@@ -202,7 +205,16 @@ async function startApp(t: TestContext, options: { steps?: StepGenerator | null;
       await approve(offerId, "caption", language);
     }
   }
-  return { db, call, json, offerFor, steps, step, approve, run, settle, build, approveAll, fake, q };
+  /** Approves the object, photos, design and one language's texts, so its slides can be built. */
+  async function readyForSlides(offerId: string, language: Language) {
+    await approve(offerId, "object");
+    await run(offerId, "photos");
+    await approve(offerId, "photos");
+    await approve(offerId, "design");
+    await run(offerId, "texts", language);
+    await approve(offerId, "texts", language);
+  }
+  return { db, call, json, offerFor, createTheme, steps, step, approve, run, settle, build, approveAll, readyForSlides, fake, q };
 }
 
 test("a new offer starts with object and design ready, photos empty, and every later step blocked by the one before", async (t) => {
@@ -476,4 +488,98 @@ test("db.atomic rolls back every statement when its callback throws", async () =
   await db.atomic((tx) => tx.run("INSERT INTO t (n) VALUES (2)"));
   assert.equal((await db.get<{ c: number }>("SELECT count(*) AS c FROM t"))!.c, 1);
   await db.close();
+});
+
+// ── Formats and seamless panoramas ────────────────────────────────────
+
+type Page = { title: string; canvas_json: string };
+type Canvas = { objects: Record<string, unknown>[] };
+const objectsOf = (page: Page) => (JSON.parse(page.canvas_json) as Canvas).objects;
+const field = (page: Page, name: string) => objectsOf(page).find((object) => object.fieldName === name);
+
+test("a 3:4 offer on a built-in 4:5 theme is built with the theme's 3:4 variant: 1080×1440 pages with full-height photos", async (t) => {
+  const { db, offerFor, readyForSlides, build, json } = await startApp(t);
+  await seedThemes(db);
+  const offer = await offerFor(["sk"], 6, { theme_design_id: ESTATE_ID, format: "3:4" });
+  await readyForSlides(offer.id, "sk");
+
+  const slides = await build(offer.id, "sk");
+  assert.equal(slides.status, "ready", slides.error ?? "");
+  assert.deepEqual(slides.data.slides, ["cover", "gallery", "gallery", "cta"]);
+  const design = await json<{ width: number; height: number; pages: Page[] }>("GET", `/api/designs/${slides.data.design_id}`);
+  assert.deepEqual([design.width, design.height], [1080, 1440]);
+  const cover = field(design.pages[0], "cover_photo")!;
+  assert.equal(Number(cover.height) * Number(cover.scaleY), 1440, "the cover photo fills the taller page");
+  assert.ok(design.pages[0].canvas_json.includes(TEXTS.sk.headline));
+
+  const variant = await json<{ width: number; height: number; name: string }>("GET", `/api/designs/${THEME_FAMILIES.estate["3:4"]}`);
+  assert.deepEqual([variant.width, variant.height, variant.name], [1080, 1440, "Estate · 3:4"]);
+});
+
+test("building a 3:4 offer on a 4:5 theme of the user's own, which has no 3:4 variant, answers 400 saying so", async (t) => {
+  const { offerFor, readyForSlides, json, q, step } = await startApp(t);
+  const offer = await offerFor(["sk"], 6, { format: "3:4" });
+  await readyForSlides(offer.id, "sk");
+  const refused = await json<{ error: string }>("POST", `/api/offers/${offer.id}/steps/slides/generate${q("sk")}`, {}, 400);
+  assert.match(refused.error, /1080×1350/);
+  assert.match(refused.error, /3:4/);
+  assert.equal((await step(offer.id, "slides", "sk")).status, "empty");
+});
+
+test("a seamless offer spreads its panorama over consecutive panorama pages at one scale, each moved left by a page width", async (t) => {
+  const { db, offerFor, readyForSlides, build, json, run, approve, fake } = await startApp(t);
+  await seedThemes(db);
+  fake.control.photoPlan = { cover: 0, pairs: [[1, 2]], cta_photo: 5, panorama: { photo: 3, pages: 3 }, dropped: [], notes: [] };
+  const offer = await offerFor(["sk"], 6, { theme_design_id: ESTATE_ID, format: "3:4", seamless: true });
+  await readyForSlides(offer.id, "sk");
+
+  const slides = await build(offer.id, "sk");
+  assert.deepEqual(slides.data.slides, ["cover", "gallery", "panorama", "panorama", "panorama", "cta"]);
+  const design = await json<{ pages: Page[] }>("GET", `/api/designs/${slides.data.design_id}`);
+  const spread = design.pages.slice(2, 5).map((page) => field(page, "panorama_photo")!);
+  assert.equal(spread.length, 3);
+  for (const [index, image] of spread.entries()) {
+    assert.equal(image.src, offer.photos[3], `panorama page ${index + 1} shows the planned photo`);
+    assert.equal(image.left, 0 - index * 1080, `panorama page ${index + 1} is moved left by ${index} page widths`);
+    for (const key of ["scaleX", "scaleY", "cropX", "cropY", "width", "height", "top"]) {
+      assert.equal(image[key], spread[0][key], `${key} is the same on every panorama page`);
+    }
+    assert.ok(Math.abs(Number(image.width) * Number(image.scaleX) - 3 * 1080) < 1e-6, "the frame spans the three pages");
+    assert.ok(Math.abs(Number(image.height) * Number(image.scaleY) - 1440) < 1e-6, "and the slot's full height");
+  }
+  // The seam band runs edge to edge on every panorama page.
+  for (const page of design.pages.slice(2, 5)) {
+    const band = objectsOf(page).find((object) => object.layerId === "seam-band")!;
+    assert.deepEqual([band.left, band.width], [0, 1080]);
+  }
+
+  await approve(offer.id, "slides", "sk");
+  await run(offer.id, "caption", "sk");
+  assert.deepEqual(fake.control.calls.caption[0].slides, ["cover", "gallery", "panorama", "panorama", "panorama", "cta"]);
+});
+
+test("a seamless offer whose theme has no panorama page is built without one and warns that the panorama was left out", async (t) => {
+  const { offerFor, readyForSlides, build, fake } = await startApp(t);
+  fake.control.photoPlan = { cover: 0, pairs: [[1, 2]], cta_photo: 5, panorama: { photo: 3, pages: 2 }, dropped: [], notes: [] };
+  const offer = await offerFor(["sk"], 6, { seamless: true });
+  await readyForSlides(offer.id, "sk");
+
+  const slides = await build(offer.id, "sk");
+  assert.deepEqual(slides.data.slides, ["cover", "gallery", "cta"]);
+  assert.deepEqual(slides.warnings.filter((warning) => warning.code === "panorama_ignored"), [{ code: "panorama_ignored", photo: 3 }]);
+});
+
+test("slides that would pass Instagram's 20 are refused with 400 and nothing is built", async (t) => {
+  const { offerFor, createTheme, readyForSlides, json, q, step } = await startApp(t);
+  // Cover, 17 extra pages, two gallery pages and the CTA: 21 slides.
+  const extras = Array.from({ length: 17 }, (_, i) => ({ title: `Extra ${i + 1}`, canvas: { objects: [] } }));
+  const theme = await createTheme([THEME_PAGES[0], ...extras, ...THEME_PAGES.slice(1)]);
+  const offer = await offerFor(["sk"], 6, { theme_design_id: theme });
+  await readyForSlides(offer.id, "sk");
+
+  const refused = await json<{ error: string }>("POST", `/api/offers/${offer.id}/steps/slides/generate${q("sk")}`, {}, 400);
+  assert.match(refused.error, /20/);
+  assert.match(refused.error, /21/);
+  assert.equal((await step(offer.id, "slides", "sk")).status, "empty");
+  assert.deepEqual(await json("GET", `/api/offers/${offer.id}/carousels`), []);
 });

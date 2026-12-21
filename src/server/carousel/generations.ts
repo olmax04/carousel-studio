@@ -10,12 +10,14 @@ import { fillPages } from "../fields.js";
 import type { Storage } from "../storage/index.js";
 import { getUpload } from "../uploads.js";
 import { containFit, coverFit } from "./cover-fit.js";
-import { GenerationError, type CarouselGenerator, type Language, type OfferFacts, type Plan, type PlanTexts, type SlideTexts, type TextField, SLIDE_FIELDS } from "./generator.js";
+import { GenerationError, type CarouselGenerator, type Language, type OfferFacts, type Panorama, type Plan, type PlanTexts, type SlideTexts, type TextField, SLIDE_FIELDS } from "./generator.js";
 import { TEXT_LIMITS, lengthWarnings, numberWarnings, safeZoneWarnings, type NumberFacts, type Warning } from "./quality.js";
-import { roleOf } from "./themes.js";
+import { roleOf, themeIdForFormat } from "./themes.js";
 
 /** The generator sees at most this many photos; an offer with more cannot be generated. */
 export const MAX_PHOTOS = 20;
+/** Instagram takes at most this many slides in one carousel. */
+export const MAX_SLIDES = 20;
 /** Long edge of the JPEG copies sent to the generator. */
 const GENERATOR_EDGE = 1024;
 /** Photos decoded and resized at the same time, to bound memory. */
@@ -214,25 +216,47 @@ export function validatePlan(plan: Plan, photoCount: number, languages: Language
 
 export interface BuiltPages {
   pages: { title: string; canvas_json: string }[];
+  /** The kind of each page, in order: "cover", an extra page's title, "gallery", "panorama", "cta". */
+  kinds: string[];
   warnings: Warning[];
 }
 
 export type Theme = NonNullable<Awaited<ReturnType<typeof loadTheme>>>;
 export type Logo = Awaited<ReturnType<typeof brandLogo>>;
 /** The photo choice a carousel is built from (a whole-offer Plan or a step's PhotoPlan). */
-export type BuildPlan = Pick<Plan, "cover" | "pairs" | "cta_photo" | "dropped">;
+export type BuildPlan = Pick<Plan, "cover" | "pairs" | "cta_photo" | "dropped"> & { panorama?: Panorama | null };
 
-/** One carousel's pages: cover, the theme's other pages as they are, one gallery page per pair, cta. */
-export function buildCarousel(theme: Theme, offer: Pick<Offer, "contact"> & NumberFacts, plan: BuildPlan, texts: SlideTexts,
+const num = (value: unknown, fallback: number) => (typeof value === "number" && Number.isFinite(value) ? value : fallback);
+
+/**
+ * The panorama slot on page `index` of `count`: the whole photo cover-fitted to
+ * a box `count` pages wide (the slot's own top and height), at one scale on
+ * every page and moved left by index·pageWidth, so neighbouring pages meet
+ * pixel for pixel.
+ */
+export function panoramaSlot<T extends Node>(slot: T, photo: Pick<Photo, "width" | "height">, pageWidth: number, count: number, index: number) {
+  const height = num(slot.height, 0) * num(slot.scaleY, 1);
+  const fitted = coverFit({ ...slot, originX: "left", width: pageWidth * count, height, scaleX: 1, scaleY: 1 }, photo.width, photo.height);
+  return { ...fitted, left: 0 - index * pageWidth };
+}
+
+/**
+ * One carousel's pages: cover, the theme's other pages as they are, one gallery
+ * page per pair, the panorama over its pages (seamless offers whose theme has a
+ * panorama page), cta.
+ */
+export function buildCarousel(theme: Theme, offer: Pick<Offer, "contact"> & NumberFacts & { seamless?: boolean }, plan: BuildPlan, texts: SlideTexts,
   photos: Photo[], logo: Logo): BuiltPages {
   const byRole = (role: string) => theme.pages.find((page) => roleOf(page.title) === role);
   const cover = byRole("cover")!;
   const gallery = byRole("gallery");
+  const panoramaPage = byRole("panorama");
   const cta = byRole("cta");
   const extras = theme.pages.filter((page) => roleOf(page.title) === null);
+  const panorama = offer.seamless && plan.panorama ? plan.panorama : null;
 
   const common: Record<string, number> = { cover_photo: plan.cover, cta_photo: plan.cta_photo ?? plan.cover };
-  const fill = (page: ThemePage, images: Record<string, number>) => {
+  const fill = (page: ThemePage, images: Record<string, number>, spread?: { count: number; index: number }) => {
     const values: Record<string, string> = {
       headline: texts.headline,
       subline: texts.subline,
@@ -249,7 +273,9 @@ export function buildCarousel(theme: Theme, offer: Pick<Offer, "contact"> & Numb
       const name = fieldNameOf(object);
       if (name === "logo" && !logo) return [];
       let out = object;
-      if (isImage(object) && Object.hasOwn(images, name)) out = coverFit(object, photos[images[name]].width, photos[images[name]].height);
+      if (isImage(object) && name === "panorama_photo" && spread && Object.hasOwn(images, name)) {
+        out = panoramaSlot(object, photos[images[name]], theme.width, spread.count, spread.index);
+      } else if (isImage(object) && Object.hasOwn(images, name)) out = coverFit(object, photos[images[name]].width, photos[images[name]].height);
       else if (isImage(object) && name === "logo" && logo?.size) out = containFit(object, logo.size.width, logo.size.height);
       if (Array.isArray(out.objects)) out = { ...out, objects: fit(out.objects as Node[]) };
       return [out];
@@ -258,12 +284,19 @@ export function buildCarousel(theme: Theme, offer: Pick<Offer, "contact"> & Numb
     return { title: page.title, canvas_json: JSON.stringify({ ...canvas, objects: fit(canvas.objects) }) };
   };
 
-  const pages = [
-    fill(cover, common),
-    ...extras.map((page) => ({ title: page.title, canvas_json: page.canvas_json })),
-    ...(gallery ? plan.pairs.map(([left, right]) => fill(gallery, { ...common, left_photo: left, right_photo: right })) : []),
-    ...(cta ? [fill(cta, common)] : []),
+  const spread = panorama && panoramaPage ? panorama : null;
+  const slides: { kind: string; page: { title: string; canvas_json: string } }[] = [
+    { kind: "cover", page: fill(cover, common) },
+    ...extras.map((page) => ({ kind: page.title, page: { title: page.title, canvas_json: page.canvas_json } })),
+    ...(gallery ? plan.pairs.map(([left, right]) => ({ kind: "gallery", page: fill(gallery, { ...common, left_photo: left, right_photo: right }) })) : []),
+    ...(spread && panoramaPage
+      ? Array.from({ length: spread.pages }, (_, index) => ({
+        kind: "panorama", page: fill(panoramaPage, { ...common, panorama_photo: spread.photo }, { count: spread.pages, index }),
+      }))
+      : []),
+    ...(cta ? [{ kind: "cta", page: fill(cta, common) }] : []),
   ];
+  const pages = slides.map(({ page }) => page);
 
   const written: Partial<Record<TextField, string>> = Object.fromEntries(SLIDE_FIELDS.map((field) => [field, texts[field]]));
   const warnings: Warning[] = [
@@ -271,11 +304,12 @@ export function buildCarousel(theme: Theme, offer: Pick<Offer, "contact"> & Numb
     ...lengthWarnings(written, TEXT_LIMITS),
     ...safeZoneWarnings(pages.map((page) => readCanvas(page.canvas_json) as { objects: Node[] }), theme.width),
     ...(plan.dropped.length ? [{ code: "photos_dropped" as const, count: plan.dropped.length }] : []),
+    ...(panorama && !panoramaPage ? [{ code: "panorama_ignored" as const, photo: panorama.photo }] : []),
   ];
-  return { pages, warnings };
+  return { pages, kinds: slides.map(({ kind }) => kind), warnings };
 }
 
-interface Built extends BuiltPages {
+interface Built extends Omit<BuiltPages, "kinds"> {
   language: Language;
   texts: PlanTexts;
 }
@@ -285,7 +319,9 @@ async function runGeneration({ db, storage, generator }: GenerationDeps, offer: 
   const designs: string[] = [];
   try {
     await db.run("UPDATE generations SET status = 'running' WHERE id = ?", [id]);
-    const theme = await loadTheme(db, offer.theme_design_id);
+    const resolved = await themeIdForFormat(db, offer.theme_design_id, offer.format);
+    if ("error" in resolved) throw new GenerationError(resolved.error, 400);
+    const theme = await loadTheme(db, resolved.id);
     if (!theme) throw new GenerationError("The offer's theme is no longer a template with a cover page. Choose another theme.", 400);
     const photos = await mapLimit(offer.photos, PHOTO_CONCURRENCY, (url, index) => readPhoto(storage, url, index));
 

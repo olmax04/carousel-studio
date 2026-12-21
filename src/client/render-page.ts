@@ -1,4 +1,4 @@
-import { StaticCanvas } from "fabric";
+import { Canvas2dFilterBackend, StaticCanvas, setFilterBackend } from "fabric";
 import { loadCustomFont, loadFonts } from "./fonts";
 import { renderPageToPNG } from "./lib/export";
 import { fitAll } from "./lib/fit-text";
@@ -11,6 +11,11 @@ interface RenderInput {
   height: number;
   scale: number;
 }
+
+// Image filters (brightness, contrast, saturation, warmth, …) are applied when the
+// canvas loads. The capture browser has no GPU, so use the 2D backend: no WebGL
+// texture-size limit, and the same pixels on every run.
+setFilterBackend(new Canvas2dFilterBackend());
 
 async function render() {
   const source = document.getElementById("design-input");

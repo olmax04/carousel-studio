@@ -102,7 +102,7 @@ const ThemeSchema = z.object({
   name: z.string(),
   width: z.number(),
   height: z.number(),
-  roles: z.array(z.enum(["cover", "gallery", "cta"])),
+  roles: z.array(z.enum(["cover", "gallery", "panorama", "cta"])),
 });
 
 export type OfferRow = Omit<Offer, "features" | "photos" | "languages" | "seamless"> & {

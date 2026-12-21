@@ -9,8 +9,9 @@ import {
   GenerationError, SLIDE_FIELDS, type CaptionField, type CaptionTexts, type PhotoPrefs, type SlideField, type SlideTexts, type StepGenerator,
 } from "./generator.js";
 import {
-  MAX_PHOTOS, brandLogo, factsOf, loadTheme, mapLimit, measure, readPhoto, slideOrder, buildCarousel, type Offer, type Photo,
+  MAX_PHOTOS, MAX_SLIDES, brandLogo, factsOf, loadTheme, mapLimit, measure, readPhoto, buildCarousel, type Offer, type Photo,
 } from "./generations.js";
+import { themeIdForFormat } from "./themes.js";
 import { TEXT_LIMITS, lengthWarnings, numberWarnings, type Warning } from "./quality.js";
 import {
   StepError, checkPhotoPlan, describe, guardOpen, invalidateAfter, rowsOf, stepData, syncCarousels, viewOf,
@@ -219,13 +220,19 @@ export async function buildSlides(deps: Pick<StepRunDeps, "db" | "storage">, off
   const plan = stepData<PhotosData>(rowOf(rows, "photos"));
   const texts = stepData<SlideTexts>(rowOf(rows, "texts", language));
   if (!plan || !texts) throw new StepError("Approve the photos and the texts first.", 409);
-  const theme = await loadTheme(db, offer.theme_design_id);
+  // The theme in the offer's format: the chosen one, or its family's variant for that format.
+  const resolved = await themeIdForFormat(db, offer.theme_design_id, offer.format);
+  if ("error" in resolved) throw new StepError(resolved.error, 400);
+  const theme = await loadTheme(db, resolved.id);
   if (!theme) throw new StepError("The offer's theme is no longer a template with a cover page. Choose another theme on the design step.", 400);
   checkPhotoPlan(plan, offer.photos.length);
   const photos = await photoSizes(storage, offer.photos);
   const logo = await brandLogo(db, storage, offer.brand_kit_id);
   const built = buildCarousel(theme, offer, plan, texts, photos, logo);
-  const kinds = slideOrder(theme.pages).flatMap((kind) => (kind === "gallery" ? plan.pairs.map(() => "gallery") : [kind]));
+  if (built.pages.length > MAX_SLIDES) {
+    throw new StepError(`Instagram takes at most ${MAX_SLIDES} slides, but this carousel would have ${built.pages.length}. Use fewer photos or a theme with fewer extra pages.`, 400);
+  }
+  const kinds = built.kinds;
   const name = `${offer.title} — ${language.toUpperCase()}`;
 
   return db.atomic((tx) => {

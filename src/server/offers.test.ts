@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { crc32, deflateSync } from "node:zlib";
-import { VIDORO_LIGHT_THEME_ID, VIDORO_THEME_ID } from "../shared/carousel-theme-ids";
+import { ESTATE_ID, FORMAT_SIZE, VIDORO_LIGHT_THEME_ID, VIDORO_THEME_ID, themeVariantId } from "../shared/carousel-theme-ids";
 import { createServerApp } from "./app";
 import { failInterruptedGenerations } from "./carousel/generations";
 import { GenerationError, type CarouselGenerator, type GenerationInput, type Language, type Plan, type PlanTexts } from "./carousel/generator";
@@ -390,7 +390,7 @@ test("the Estate theme is seeded at startup as a 1080×1350 cover/gallery/cta th
   const estate = await estateTheme(json);
   assert.equal(estate.width, 1080);
   assert.equal(estate.height, 1350);
-  assert.deepEqual([...estate.roles].sort(), ["cover", "cta", "gallery"]);
+  assert.deepEqual([...estate.roles].sort(), ["cover", "cta", "gallery", "panorama"]);
 
   // The user edits the headline on the cover page in the editor.
   const design = await json<Design>("GET", `/api/designs/${estate.id}`);
@@ -423,14 +423,17 @@ function span(position: unknown, size: unknown, scale: unknown, origin: unknown,
 }
 
 const NATIVE_WORDMARK_THEMES = new Set([LIMESTONE_THEME_ID, OBSIDIAN_THEME_ID, ROCS_SIGNATURE_ID, ROCS_OFFER_ID]);
-for (const theme of ["Estate", VIDORO_THEME_ID, VIDORO_LIGHT_THEME_ID, ...NATIVE_WORDMARK_THEMES]) {
-  test(`${theme}: text fits the 80 px safe zone; layer IDs are unique and pipeline fields exist`, async (t) => {
+const THEMES_WITH_PANORAMA = new Set([ESTATE_ID, VIDORO_THEME_ID, VIDORO_LIGHT_THEME_ID, OBSIDIAN_THEME_ID, ROCS_SIGNATURE_ID]);
+for (const [theme, format] of [ESTATE_ID, VIDORO_THEME_ID, VIDORO_LIGHT_THEME_ID, ...NATIVE_WORDMARK_THEMES]
+  .flatMap((id) => (["4:5", "3:4"] as const).map((format) => [id, format] as const))) {
+  test(`${theme} ${format}: text fits the 80 px safe zone; layer IDs are unique and pipeline fields exist`, async (t) => {
     const { db, json } = await startApp(t);
     await seedThemes(db);
-    const id = theme === "Estate" ? (await estateTheme(json)).id : theme;
+    const id = themeVariantId(theme, format)!;
+    const height = FORMAT_SIZE[format].height;
     const design = await json<Design>("GET", `/api/designs/${id}`);
     assert.equal(design.width, 1080);
-    assert.equal(design.height, 1350);
+    assert.equal(design.height, height);
 
     const byRole = new Map<string, FabricObject[]>();
     for (const page of design.pages) {
@@ -448,7 +451,12 @@ for (const theme of ["Estate", VIDORO_THEME_ID, VIDORO_LIGHT_THEME_ID, ...NATIVE
         assert.ok(right <= 1000, `${label} ends at x=${right}, inside the 80 px side margin`);
         const [top, bottom] = span(object.top, object.height, object.scaleY, object.originY, "bottom");
         assert.ok(top >= 80, `${label} starts at y=${top}, inside the 80 px top margin`);
-        assert.ok(bottom <= 1270, `${label} ends at y=${bottom}, inside the 80 px bottom margin`);
+        assert.ok(bottom <= height - 80, `${label} ends at y=${bottom}, inside the 80 px bottom margin`);
+      }
+      // Nothing hangs below the page: what sits at the bottom of the 4:5 layout moved down with the page, not past it.
+      for (const object of objects) {
+        const [, bottom] = span(object.top, object.height, object.scaleY, object.originY, "bottom");
+        assert.ok(bottom <= height + 1e-6, `${page.title}/${object.layerId} ends at y=${bottom}, inside the ${height} px page`);
       }
     }
 
@@ -456,7 +464,13 @@ for (const theme of ["Estate", VIDORO_THEME_ID, VIDORO_LIGHT_THEME_ID, ...NATIVE
       cover: { text: ["headline", "subline", "price"], image: ["cover_photo", "logo"] },
       gallery: { text: [], image: ["left_photo", "right_photo", "logo"] },
       cta: { text: ["cta_title", "cta_button"], image: ["cta_photo", "logo"] },
+      ...(THEMES_WITH_PANORAMA.has(theme) ? { panorama: { text: [], image: ["panorama_photo"] } } : {}),
     };
+    assert.equal(byRole.has("panorama"), THEMES_WITH_PANORAMA.has(theme), `${theme} has a panorama page exactly when expected`);
+    if (byRole.has("panorama")) {
+      const slot = byField(byRole.get("panorama")!, "panorama_photo")[0];
+      assert.deepEqual([slot.left, slot.width], [0, 1080], "the panorama slot spans the page edge to edge, so the frame continues across seams");
+    }
     for (const [role, fields] of Object.entries(required)) {
       const objects = byRole.get(role);
       assert.ok(objects, `${theme} has a ${role} page`);

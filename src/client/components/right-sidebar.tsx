@@ -222,9 +222,12 @@ function VectorColorsSection({
 function ImageColorSection({
   image,
   onChange,
+  onScrim,
 }: {
   image: fabric.FabricImage;
   onChange: (next: ImageColorState) => void;
+  /** Adds a scrim (a gradient darkening the bottom) over the image. */
+  onScrim: () => void;
 }) {
   const state = readImageColorState(image.filters);
   const [duotoneTarget, setDuotoneTarget] = useState<"dark" | "light">("light");
@@ -389,13 +392,39 @@ function ImageColorSection({
           onInput={(e) => patch({ saturation: parseFloat((e.target as HTMLInputElement).value) })}
         />
       </div>
+
+      <div>
+        <label class="field-label flex justify-between">
+          Warmth
+          <span class="font-normal text-muted tabular-nums">{Math.round(state.warmth * 100)}%</span>
+        </label>
+        <input
+          type="range"
+          min="-1"
+          max="1"
+          step="0.02"
+          class="w-full"
+          aria-label="Warmth"
+          value={state.warmth}
+          onInput={(e) => patch({ warmth: parseFloat((e.target as HTMLInputElement).value) })}
+        />
+      </div>
+
+      <button
+        type="button"
+        class="btn btn-secondary w-full"
+        title="Darken the bottom of the photo so text over it stays legible"
+        onClick={onScrim}
+      >
+        Add scrim
+      </button>
     </div>
   );
 }
 
 export function RightSidebar() {
   const {
-    selectedObject, updateSelectedObject, replaceSelectedVectorColor, setSelectedImageColors,
+    selectedObject, updateSelectedObject, replaceSelectedVectorColor, setSelectedImageColors, addScrimToSelectedImage,
     changeLayer, deleteSelected, canvas, setBackground, canvasWidth, canvasHeight,
     splitSelectedImage, splitting, splitError,
     pixelateBrushActive, pixelateMode, setPixelateMode,
@@ -938,6 +967,7 @@ export function RightSidebar() {
               <ImageColorSection
                 image={selectedObject as fabric.FabricImage}
                 onChange={setSelectedImageColors}
+                onScrim={() => void addScrimToSelectedImage()}
               />
             )}
             {canvas?.getActiveObjects().length === 1 && <div>

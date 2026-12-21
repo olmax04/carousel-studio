@@ -10,7 +10,7 @@ import { buildColorMap, brandFontFor, isHex } from "../lib/brand";
 import { moveToPage, pageUnderObject, watchPagePreview } from "../lib/page-drag";
 import { downloadDataURL, exportPagesToPDF, renderPageToPNG, slugify } from "../lib/export";
 import { SPLIT_MAX_EDGE, alphaBounds, placeLayer, registration, sameBox, MIN_REGISTRATION, type Bounds } from "../lib/layers";
-import { buildImageFilters, replaceVectorColor, type ImageColorState } from "../lib/color-edits";
+import { buildImageFilters, replaceVectorColor, scrimFor, type ImageColorState } from "../lib/color-edits";
 import {
   DEFAULT_BRUSH_SIZE,
   DEFAULT_PIXEL_SIZE,
@@ -978,6 +978,23 @@ export function useCanvasState(onChange: (immediate?: boolean) => void = () => {
     [getActiveCanvas, selectedObject, saveHistory]
   );
 
+  /** Puts a bottom-dark gradient right above the selected image, over its bounds, and selects it. */
+  const addScrimToSelectedImage = useCallback(
+    async () => {
+      const canvas = getActiveCanvas();
+      const pageId = activeCanvasIdRef.current;
+      if (!canvas || !pageId || !(selectedObject instanceof fabric.FabricImage)) return;
+      const bounds = selectedObject.getBoundingRect();
+      const [scrim] = await fabric.util.enlivenObjects<fabric.FabricObject>([scrimFor(bounds)]);
+      canvas.insertAt(canvas.getObjects().indexOf(selectedObject) + 1, scrim);
+      canvas.setActiveObject(scrim);
+      canvas.requestRenderAll();
+      saveHistory(pageId);
+      bumpSelection();
+    },
+    [getActiveCanvas, selectedObject, saveHistory]
+  );
+
   const changeLayer = useCallback(
     (action: "front" | "forward" | "backward" | "back") => {
       const canvas = getActiveCanvas();
@@ -1416,6 +1433,7 @@ export function useCanvasState(onChange: (immediate?: boolean) => void = () => {
     updateSelectedObject,
     replaceSelectedVectorColor,
     setSelectedImageColors,
+    addScrimToSelectedImage,
     changeLayer,
     deleteSelected,
     undo,

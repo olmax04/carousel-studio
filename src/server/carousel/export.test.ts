@@ -20,7 +20,7 @@ import type { CarouselGenerator, Language, Plan, PlanTexts } from "./generator";
 
 interface Offer { id: string; title: string; photos: string[]; theme_design_id: string }
 interface Generation { id: string; status: "queued" | "running" | "done" | "failed"; error: string | null }
-interface Carousel { id: string; offer_id: string; generation_id: string; language: Language; caption: string; hashtags: string[]; status: "draft" | "approved" }
+interface Carousel { id: string; offer_id: string; generation_id: string; design_id: string; language: Language; caption: string; hashtags: string[]; status: "draft" | "approved" }
 interface Design { id: string; pages: { id: string }[] }
 type Rgb = [number, number, number];
 
@@ -34,12 +34,17 @@ const photoSlot = (fieldName: string, left: number, width: number) =>
 const textSlot = (fieldName: string, top: number, fontSize: number, maxLines: number) =>
   ({ type: "Textbox", layerId: fieldName, fieldName, text: fieldName, left: 80, top, width: 420, fontSize, fontFamily: "Inter", maxLines });
 
-/** Cover, Gallery and CTA pages: the default plan below builds cover, two gallery pages and CTA. */
+/** Cover, Gallery and CTA pages: the default plan below builds cover, two gallery pages and CTA. Drawn 1350 high; see themePages. */
 const THEME_PAGES = [
   { title: "Cover", canvas: { objects: [photoSlot("cover_photo", 0, 1080), textSlot("subline", 760, 26, 1), textSlot("headline", 820, 60, 3), textSlot("price", 1120, 40, 1)] } },
   { title: "Gallery", canvas: { objects: [photoSlot("left_photo", 0, 540), photoSlot("right_photo", 540, 540)] } },
   { title: "CTA", canvas: { objects: [photoSlot("cta_photo", 540, 540), textSlot("cta_title", 200, 48, 3), textSlot("cta_button", 900, 32, 1), textSlot("contact", 1080, 26, 2)] } },
 ];
+
+/** The theme pages for a page height: the photo slots fill it. */
+const themePages = (height: number) => THEME_PAGES.map((page) => ({
+  ...page, canvas: { objects: page.canvas.objects.map((object) => (object.type === "Image" ? { ...object, height } : object)) },
+}));
 
 const OFFER = {
   kind: "sale",
@@ -154,18 +159,19 @@ async function startApp(t: TestContext, plans: Plan[]) {
     assert.equal(res.status, status, `${method} ${path} answered ${res.status}: ${text}`);
     return JSON.parse(text) as T;
   }
-  async function createTheme() {
+  async function createTheme(height = 1350) {
+    const pages = themePages(height);
     const created = await json<{ id: string }>("POST", "/api/designs",
-      { name: "Export theme", width: 1080, height: 1350, canvas_json: JSON.stringify(THEME_PAGES[0].canvas) });
+      { name: "Export theme", width: 1080, height, canvas_json: JSON.stringify(pages[0].canvas) });
     const design = await json<Design>("GET", `/api/designs/${created.id}`);
-    await json("PUT", `/api/pages/${design.pages[0].id}`, { title: THEME_PAGES[0].title });
-    for (const page of THEME_PAGES.slice(1)) {
+    await json("PUT", `/api/pages/${design.pages[0].id}`, { title: pages[0].title });
+    for (const page of pages.slice(1)) {
       await json("POST", `/api/designs/${created.id}/pages`, { title: page.title, canvas_json: JSON.stringify(page.canvas) });
     }
     await json("PUT", `/api/designs/${created.id}`, { is_template: true });
     return created.id;
   }
-  async function createOffer(languages: Language[]) {
+  async function createOffer(languages: Language[], format: "4:5" | "3:4" = "4:5") {
     const photos: string[] = [];
     for (const [width, height] of PHOTO_SIZES) {
       const form = new FormData();
@@ -173,7 +179,7 @@ async function startApp(t: TestContext, plans: Plan[]) {
       photos.push((await json<{ url: string }>("POST", "/api/uploads", form)).url);
     }
     return json<Offer>("POST", "/api/offers",
-      { ...OFFER, photos, languages, theme_design_id: await createTheme(), brand_kit_id: null }, 201);
+      { ...OFFER, photos, languages, format, theme_design_id: await createTheme(format === "3:4" ? 1440 : 1350), brand_kit_id: null }, 201);
   }
   /** Runs one generation to the end and answers its carousels. */
   async function generate(offerId: string) {
@@ -321,6 +327,43 @@ test("an approved carousel downloads as a ZIP of its slides as 1080×1350 JPEGs 
   assert.ok(!captionText.includes("\r"), "caption.txt uses LF line ends");
   assert.equal(withoutFinalNewline(captionText), `${caption}\n\n#novinka #ružinov`);
   assert.equal(withoutFinalNewline(utf8(files["alt-texts.txt"])), "01: sk slide 1\n02: sk slide 2\n03: sk slide 3\n04: sk slide 4");
+});
+
+test("a 3:4 offer is built on a 1080×1440 theme and exports its slides as 1080×1440 JPEGs", async (t) => {
+  const { json, createOffer, generate, download } = await startApp(t, [plan(["sk"])]);
+  const offer = await createOffer(["sk"], "3:4");
+  const [carousel] = await generate(offer.id);
+  const design = await json<{ width: number; height: number }>("GET", `/api/designs/${carousel.design_id}`);
+  assert.deepEqual([design.width, design.height], [1080, 1440]);
+  await json("PUT", `/api/carousels/${carousel.id}`, { status: "approved" });
+
+  const { files } = await download(`/api/carousels/${carousel.id}/export`);
+  assert.deepEqual(Object.keys(files).sort(), SLIDE_FILES);
+  for (const name of SLIDE_FILES.filter((file) => file.endsWith(".jpg"))) {
+    const meta = await sharp(files[name]).metadata();
+    assert.deepEqual([meta.width, meta.height], [1080, 1440], `${name} size`);
+  }
+});
+
+test("a carousel edited past Instagram's 20 slides is refused with 422 naming the limit, before anything is rendered", async (t) => {
+  const { json, createOffer, generate, control } = await startApp(t, [plan(["sk"])]);
+  const offer = await createOffer(["sk"]);
+  const [carousel] = await generate(offer.id);
+  const designId = carousel.design_id;
+  for (let page = 4; page < 21; page++) {
+    await json("POST", `/api/designs/${designId}/pages`, { title: `Extra ${page}`, canvas_json: JSON.stringify({ objects: [] }) });
+  }
+  await json("PUT", `/api/carousels/${carousel.id}`, { status: "approved" });
+  let rendered = 0;
+  const paint = control.output;
+  control.output = (html, size) => {
+    rendered++;
+    return paint(html, size);
+  };
+  const refused = await json<{ error: string }>("GET", `/api/carousels/${carousel.id}/export`, undefined, 422);
+  assert.match(refused.error, /21/);
+  assert.match(refused.error, /20/);
+  assert.equal(rendered, 0);
 });
 
 test("exporting a draft carousel answers 409, an unknown carousel 404, and with the renderer down 503 with no ZIP", async (t) => {

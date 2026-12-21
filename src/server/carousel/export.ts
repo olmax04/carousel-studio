@@ -4,6 +4,7 @@ import { strToU8, zipSync, type Zippable } from "fflate";
 import sharp from "sharp";
 import type { Database } from "../db.js";
 import { RenderInputError, type RenderPage } from "../render-design.js";
+import { MAX_SLIDES } from "./generations.js";
 
 /** Instagram's limit for one image. */
 const INSTAGRAM_MAX_BYTES = 8_000_000;
@@ -103,6 +104,9 @@ async function carouselFiles({ db, renderPage }: ExportDeps, carousel: CarouselR
     "SELECT width, height, canvas_json FROM designs WHERE id = ?", [carousel.design_id]);
   if (!design) throw new ExportError("Дизайн этой карусели удалён.", 404);
   const pages = await db.query<{ canvas_json: string }>("SELECT canvas_json FROM pages WHERE design_id = ? ORDER BY sort_order", [carousel.design_id]);
+  if (pages.length > MAX_SLIDES) {
+    throw new ExportError(`В карусели ${pages.length} слайдов, а Instagram принимает не больше ${MAX_SLIDES} — удалите лишние страницы.`, 422);
+  }
 
   const files: Zippable = {};
   for (const [index, page] of pages.entries()) {
