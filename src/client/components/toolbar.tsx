@@ -119,7 +119,7 @@ export function Toolbar({ returnOffer }: { returnOffer?: string | null }) {
         <button
           class="btn btn-ghost btn-icon"
           disabled={!!returnOffer && saveStatus !== "saved"}
-          onClick={() => navigate(returnOffer ? `/offers/${returnOffer}` : "/")}
+          onClick={() => navigate(returnOffer ? `/offers/${returnOffer}/slides` : "/")}
           title={returnOffer ? (saveStatus === "saved" ? "Вернуться к офферу" : "Сначала сохраните слайды") : "Back to designs"}
           aria-label={returnOffer ? "Вернуться к офферу" : "Back to designs"}
         >
