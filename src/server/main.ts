@@ -13,6 +13,9 @@ import { seedTemplates } from "./seed-templates.js";
 import { createLocalStorage } from "./storage/local.js";
 import { createR2Client, createR2Storage } from "./storage/r2.js";
 import { createVidoroClient } from "./vidoro/client.js";
+import { createGraphClient } from "./instagram/graph.js";
+import { createMediaHost } from "./instagram/media.js";
+import { startPublishScheduler } from "./instagram/publisher.js";
 
 const config = await loadConfig(process.env);
 const db = await openDatabase(config.databasePath);
@@ -29,8 +32,20 @@ const generator = config.anthropicApiKey
   : undefined;
 // Without VIDORO_API_URL the VIDORO import answers 503.
 const vidoro = config.vidoro ? createVidoroClient(config.vidoro) : undefined;
+// Instagram publishing: Graph API + public R2 for the slides; anything missing makes its routes answer 503.
+const ig = config.instagram;
+const instagram = ig.missing.length === 0
+  ? {
+    graph: createGraphClient({ userId: ig.userId!, accessToken: ig.accessToken!, version: ig.graphApiVersion, host: ig.graphHost }),
+    media: createMediaHost({
+      storage: createR2Storage({ bucket: ig.mediaBucket!.bucket, client: createR2Client(ig.mediaBucket!) }),
+      publicBaseUrl: ig.publicMediaBaseUrl!,
+    }),
+    secrets: [ig.accessToken!],
+  }
+  : { missing: ig.missing };
 const app = createServerApp({
-  db, storage, renderer, generator, vidoro,
+  db, storage, renderer, generator, vidoro, instagram,
   config: { openrouterApiKey: config.openrouterApiKey, carouselModel: config.carouselModel, crmEmbedOrigin: config.crmEmbedOrigin },
 });
 
@@ -46,13 +61,20 @@ const server = serve({ fetch: app.fetch, hostname: config.host, port: config.por
   const carousels = generator ? config.carouselModel : "off, no ANTHROPIC_API_KEY";
   console.log(`carousel-studio API on http://${address}:${port} (storage: ${config.storage.driver}, render: ${render}, carousels: ${carousels})`);
   console.log(`VIDORO: ${config.vidoro ? config.vidoro.apiUrl : "off, no VIDORO_API_URL"}`);
+  // The account id and Graph version only: never the token.
+  console.log(`Instagram: ${app.publisher ? `account ${ig.userId}, Graph ${ig.graphApiVersion}, media ${ig.publicMediaBaseUrl}` : `off, set ${ig.missing.join("; ")}`}`);
 });
+
+// Scheduled publications run in this process: every 60 s, and interrupted ones are checked first.
+const stopScheduler = app.publisher ? startPublishScheduler(app.publisher) : undefined;
 
 let stopping = false;
 async function shutdown() {
   if (stopping) return;
   stopping = true;
   server.close();
+  stopScheduler?.();
+  await app.publisher?.idle();
   await renderer.close();
   await db.close();
   process.exit(0);

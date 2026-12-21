@@ -165,3 +165,28 @@ CREATE TABLE IF NOT EXISTS offer_steps (
   PRIMARY KEY (offer_id, step, language),
   FOREIGN KEY (offer_id) REFERENCES offers(id) ON DELETE CASCADE
 );
+
+-- Instagram publications of a carousel (src/server/instagram/publisher.ts): one row per
+-- "publish now" or scheduled time. A row is publishing while a run owns it; after a
+-- restart such a row is checked through the Graph API, never published again.
+CREATE TABLE IF NOT EXISTS publications (
+  id TEXT PRIMARY KEY DEFAULT (lower(hex(randomblob(4)) || '-' || hex(randomblob(2)) || '-4' || substr(hex(randomblob(2)),2) || '-' || substr('89ab',abs(random()) % 4 + 1, 1) || substr(hex(randomblob(2)),2) || '-' || hex(randomblob(6)))),
+  carousel_id TEXT NOT NULL,
+  -- scheduled | publishing | published | failed | cancelled
+  status TEXT NOT NULL DEFAULT 'scheduled',
+  -- ISO 8601 UTC (toISOString), compared as text by the scheduler
+  scheduled_at TEXT NOT NULL,
+  -- The CAROUSEL container, once made; what recovery asks the Graph API about
+  container_id TEXT,
+  media_id TEXT,
+  permalink TEXT,
+  error TEXT,
+  started_at TEXT,
+  published_at TEXT,
+  created_at TEXT DEFAULT (datetime('now')),
+  updated_at TEXT DEFAULT (datetime('now')),
+  FOREIGN KEY (carousel_id) REFERENCES carousels(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_publications_carousel ON publications(carousel_id);
+CREATE INDEX IF NOT EXISTS idx_publications_due ON publications(status, scheduled_at);

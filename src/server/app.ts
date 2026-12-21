@@ -16,6 +16,10 @@ import type { CarouselGenerator, StepGenerator } from "./carousel/generator.js";
 import { mountCarouselRoutes } from "./carousel/routes.js";
 import type { VidoroClient } from "./vidoro/client.js";
 import { mountVidoroRoutes } from "./vidoro/routes.js";
+import type { GraphClient } from "./instagram/graph.js";
+import type { MediaHost } from "./instagram/media.js";
+import { createPublisher, exportSlides, type Publisher } from "./instagram/publisher.js";
+import { mountInstagramRoutes } from "./instagram/routes.js";
 
 const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]"]);
 const isLoopback = (hostname: string | null) => hostname !== null && LOOPBACK.has(hostname);
@@ -39,11 +43,20 @@ export interface ServerDeps {
   stepGenerator?: StepGenerator;
   /** Reads the VIDORO CRM for the offer import; absent when VIDORO_API_URL is not set. */
   vidoro?: VidoroClient;
+  /** Instagram publishing: the Graph client and public media host, or what is missing to configure it. */
+  instagram?: InstagramSetup;
 }
+
+export type InstagramSetup =
+  | { graph: GraphClient; media: MediaHost; secrets: string[]; sleep?: (ms: number) => Promise<void> }
+  | { missing: string[] };
+
+const INSTAGRAM_UNSET = ["IG_USER_ID", "IG_ACCESS_TOKEN", "PUBLIC_MEDIA_BASE_URL"];
 
 // Every route, wired to the dependencies it is handed: main.ts passes the real
 // SQLite file, storage driver and browser; tests pass in-memory stand-ins.
-export function createServerApp({ db, storage, renderer, config, generator, stepGenerator, vidoro }: ServerDeps) {
+// The returned app carries the Instagram publisher (when configured) for main.ts to schedule.
+export function createServerApp({ db, storage, renderer, config, generator, stepGenerator, vidoro, instagram }: ServerDeps): OpenAPIHono & { publisher?: Publisher } {
   // A body that fails its schema answers 400 { error: "<field path>: <message>" }, like every other error.
   const app = new OpenAPIHono({
     defaultHook: (result, c) => {
@@ -949,6 +962,11 @@ export function createServerApp({ db, storage, renderer, config, generator, step
   mountCarouselRoutes(app, { db, storage, generator, stepGenerator, model: config.carouselModel, renderPage });
   mountVidoroRoutes(app, { db, storage, vidoro });
 
+  const publisher = instagram && "graph" in instagram
+    ? createPublisher({ db, graph: instagram.graph, media: instagram.media, secrets: instagram.secrets, sleep: instagram.sleep, renderSlides: exportSlides({ db, renderPage }) })
+    : undefined;
+  mountInstagramRoutes(app, { db, publisher, missing: instagram && "missing" in instagram ? instagram.missing : INSTAGRAM_UNSET });
+
   mountDiscovery(app, { title: "OpenDesign API", version: "1.0.0" });
-  return app;
+  return Object.assign(app, { publisher });
 }
