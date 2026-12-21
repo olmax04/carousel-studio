@@ -30,6 +30,9 @@ const filledForm = (overrides: Partial<OfferFormState> = {}): OfferFormState => 
   languages: ["sk", "ru"],
   theme_design_id: "theme-estate",
   brand_kit_id: "kit-1",
+  format: "4:5",
+  seamless: false,
+  notes: "",
   ...overrides,
 });
 
@@ -51,6 +54,9 @@ const offer = (overrides: Partial<Offer> = {}): Offer => ({
   languages: ["sk", "ru", "pl", "en"],
   theme_design_id: "theme-estate",
   brand_kit_id: "kit-1",
+  format: "3:4",
+  seamless: true,
+  notes: "Без восклицательных знаков",
   created_at: "2026-12-01 10:00:00",
   updated_at: "2026-12-02 11:00:00",
   ...overrides,
@@ -85,6 +91,9 @@ test("the payload parses numbers typed the Russian or Slovak way, splits feature
     languages: ["pl", "en"],
     theme_design_id: "theme-estate",
     brand_kit_id: "kit-1",
+    format: "4:5",
+    seamless: false,
+    notes: "",
   });
 
   // Thousands separators: plain space, no-break space (what ru/sk number formatting and copy-paste produce), several groups.

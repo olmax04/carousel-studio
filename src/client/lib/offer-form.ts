@@ -2,6 +2,8 @@
 
 export type Language = "sk" | "ru" | "pl" | "en";
 export type OfferKind = "sale" | "rent";
+/** Slide format: 4:5 is 1080×1350, 3:4 is 1080×1440. */
+export type SlideFormat = "4:5" | "3:4";
 
 /** Body of POST /api/offers and PUT /api/offers/{id}. */
 export interface OfferPayload {
@@ -22,6 +24,11 @@ export interface OfferPayload {
   languages: Language[];
   theme_design_id: string;
   brand_kit_id: string | null;
+  format: SlideFormat;
+  /** One wide photo runs across consecutive slides. */
+  seamless: boolean;
+  /** Directions for Claude when it writes the texts. */
+  notes: string;
 }
 
 export interface Offer extends OfferPayload {
@@ -49,6 +56,9 @@ export interface OfferFormState {
   theme_design_id: string;
   /** "" when no brand kit is chosen. */
   brand_kit_id: string;
+  format: SlideFormat;
+  seamless: boolean;
+  notes: string;
 }
 
 export type OfferField = keyof OfferFormState;
@@ -78,6 +88,9 @@ export function emptyOfferForm(): OfferFormState {
     languages: [],
     theme_design_id: "",
     brand_kit_id: "",
+    format: "4:5",
+    seamless: false,
+    notes: "",
   };
 }
 
@@ -110,6 +123,9 @@ export function toOfferPayload(state: OfferFormState): OfferPayload {
     languages: state.languages,
     theme_design_id: state.theme_design_id,
     brand_kit_id: state.brand_kit_id || null,
+    format: state.format,
+    seamless: state.seamless,
+    notes: state.notes.trim(),
   };
 }
 
@@ -135,6 +151,9 @@ export function fromOffer(offer: Offer): OfferFormState {
     languages: offer.languages,
     theme_design_id: offer.theme_design_id,
     brand_kit_id: offer.brand_kit_id ?? "",
+    format: offer.format ?? "4:5",
+    seamless: offer.seamless ?? false,
+    notes: offer.notes ?? "",
   };
 }
 
