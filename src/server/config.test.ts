@@ -103,3 +103,39 @@ test("the Studio iframe allows one explicitly configured development CRM origin 
     await assert.rejects(() => loadConfig({ VIDORO_CRM_EMBED_ORIGIN: input }), /VIDORO_CRM_EMBED_ORIGIN/);
   }
 });
+
+test("Instagram publishing lists every missing setting and never stops the server for it", async () => {
+  const config = await loadConfig({});
+  assert.equal(config.instagram.graphApiVersion, "v27.0");
+  assert.equal(config.instagram.graphHost, "graph.facebook.com");
+  assert.equal(config.instagram.missing.length, 4);
+  for (const name of ["STORAGE_DRIVER=r2 or R2_PUBLISH_BUCKET", "IG_USER_ID", "IG_ACCESS_TOKEN", "PUBLIC_MEDIA_BASE_URL"]) {
+    assert.ok(config.instagram.missing.some((line) => line.includes(name)), name);
+  }
+});
+
+test("Instagram publishing uses the uploads bucket under r2, or R2_PUBLISH_BUCKET with the R2 credentials", async () => {
+  const ig = { IG_USER_ID: "17841400000000000", IG_ACCESS_TOKEN: "token", PUBLIC_MEDIA_BASE_URL: "https://media.example.com/" };
+  const shared = (await loadConfig({ STORAGE_DRIVER: "r2", ...R2, ...ig })).instagram;
+  assert.deepEqual(shared.missing, []);
+  assert.equal(shared.mediaBucket?.bucket, "uploads");
+  assert.equal(shared.publicMediaBaseUrl, "https://media.example.com");
+
+  const own = (await loadConfig({ ...R2, R2_BUCKET: "", R2_PUBLISH_BUCKET: "public-slides", ...ig })).instagram;
+  assert.deepEqual(own.missing, []);
+  assert.equal(own.mediaBucket?.bucket, "public-slides");
+
+  const noKeys = (await loadConfig({ R2_PUBLISH_BUCKET: "public-slides", ...ig })).instagram;
+  assert.match(noKeys.missing.join(), /R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY/);
+});
+
+test("Instagram settings in the wrong shape stop the server with the setting's name, never the token", async () => {
+  await assert.rejects(async () => loadConfig({ PUBLIC_MEDIA_BASE_URL: "http://media.example.com" }), /PUBLIC_MEDIA_BASE_URL must be an https/);
+  await assert.rejects(async () => loadConfig({ GRAPH_API_VERSION: "27" }), /GRAPH_API_VERSION/);
+  await assert.rejects(async () => loadConfig({ GRAPH_API_HOST: "evil.example.com" }), /GRAPH_API_HOST/);
+  await assert.rejects(async () => loadConfig({ IG_USER_ID: "@account", IG_ACCESS_TOKEN: "secret-token" }), (error: Error) => {
+    assert.match(error.message, /IG_USER_ID/);
+    assert.doesNotMatch(error.message, /secret-token/);
+    return true;
+  });
+});

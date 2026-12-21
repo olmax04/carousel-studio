@@ -77,7 +77,7 @@ export function contentDisposition(filename: string): string {
   return `attachment; filename="${ascii}"; filename*=UTF-8''${encoded}`;
 }
 
-interface CarouselRow {
+export interface CarouselRow {
   id: string;
   offer_id: string;
   language: string;
@@ -88,7 +88,7 @@ interface CarouselRow {
   status: string;
 }
 
-const list = (raw: string): string[] => {
+export const list = (raw: string): string[] => {
   try {
     const value = JSON.parse(raw);
     return Array.isArray(value) ? value.map(String) : [];
@@ -97,19 +97,35 @@ const list = (raw: string): string[] => {
   }
 };
 
-/** One carousel's files: its slides as JPEG in page order, caption.txt and alt-texts.txt. */
-async function carouselFiles({ db, renderPage }: ExportDeps, carousel: CarouselRow): Promise<Zippable> {
+/** The caption as posted: the text, a blank line and the hashtags separated by spaces, LF line ends. */
+export function postText(carousel: Pick<CarouselRow, "caption" | "hashtags">): string {
+  const caption = carousel.caption.replace(/\r\n?/g, "\n");
+  const hashtags = list(carousel.hashtags).join(" ");
+  return hashtags ? `${caption}\n\n${hashtags}` : caption;
+}
+
+/** One alt text per page, whitespace collapsed; a page without one gets "". */
+export function slideAltTexts(carousel: Pick<CarouselRow, "alt_texts">, count: number): string[] {
+  const altTexts = list(carousel.alt_texts);
+  return Array.from({ length: count }, (_, index) => (altTexts[index] ?? "").replace(/\s+/g, " ").trim());
+}
+
+/** The number of pages (slides) of a carousel's design. */
+export async function slideCount(db: Database, carousel: Pick<CarouselRow, "design_id">): Promise<number> {
+  return (await db.get<{ count: number }>("SELECT COUNT(*) AS count FROM pages WHERE design_id = ?", [carousel.design_id]))?.count ?? 0;
+}
+
+/** A carousel's slides as Instagram-ready JPEGs in page order (see toInstagramJpeg). */
+export async function renderCarouselSlides({ db, renderPage }: ExportDeps, carousel: Pick<CarouselRow, "design_id">): Promise<Uint8Array[]> {
   const design = await db.get<{ width: number; height: number; canvas_json: string }>(
     "SELECT width, height, canvas_json FROM designs WHERE id = ?", [carousel.design_id]);
   if (!design) throw new ExportError("Дизайн этой карусели удалён.", 404);
   const pages = await db.query<{ canvas_json: string }>("SELECT canvas_json FROM pages WHERE design_id = ? ORDER BY sort_order", [carousel.design_id]);
-
-  const files: Zippable = {};
+  const slides: Uint8Array[] = [];
   for (const [index, page] of pages.entries()) {
-    const number = String(index + 1).padStart(2, "0");
     try {
       const { png } = await renderPage({ design, page, scale: 1 });
-      files[`slide-${number}.jpg`] = [await toInstagramJpeg(png), { level: 0 }];
+      slides.push(await toInstagramJpeg(png));
     } catch (error) {
       if (error instanceof ExportError || error instanceof RenderInputError) {
         throw new ExportError(`Слайд ${index + 1}: ${error.message}`, 422);
@@ -117,13 +133,19 @@ async function carouselFiles({ db, renderPage }: ExportDeps, carousel: CarouselR
       throw error;
     }
   }
+  return slides;
+}
 
-  const caption = carousel.caption.replace(/\r\n?/g, "\n");
-  const hashtags = list(carousel.hashtags).join(" ");
-  files["caption.txt"] = strToU8(hashtags ? `${caption}\n\n${hashtags}\n` : `${caption}\n`);
-  const altTexts = list(carousel.alt_texts);
-  files["alt-texts.txt"] = strToU8(pages.map((_, index) =>
-    `${String(index + 1).padStart(2, "0")}: ${(altTexts[index] ?? "").replace(/\s+/g, " ").trim()}\n`).join(""));
+/** One carousel's files: its slides as JPEG in page order, caption.txt and alt-texts.txt. */
+async function carouselFiles(deps: ExportDeps, carousel: CarouselRow): Promise<Zippable> {
+  const slides = await renderCarouselSlides(deps, carousel);
+  const files: Zippable = {};
+  slides.forEach((jpeg, index) => {
+    files[`slide-${String(index + 1).padStart(2, "0")}.jpg`] = [jpeg, { level: 0 }];
+  });
+  files["caption.txt"] = strToU8(`${postText(carousel)}\n`);
+  files["alt-texts.txt"] = strToU8(slideAltTexts(carousel, slides.length).map((text, index) =>
+    `${String(index + 1).padStart(2, "0")}: ${text}\n`).join(""));
   return files;
 }
 
