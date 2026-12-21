@@ -1,0 +1,269 @@
+// The work behind the steps: Claude's runs for photos, texts and caption (in
+// the background, one row in `generations` each), and the slide build, which
+// fills the theme from the approved results and needs no model.
+
+import type { Database } from "../db.js";
+import type { Storage } from "../storage/index.js";
+import { getUpload } from "../uploads.js";
+import {
+  GenerationError, SLIDE_FIELDS, type CaptionField, type CaptionTexts, type PhotoPrefs, type SlideField, type SlideTexts, type StepGenerator,
+} from "./generator.js";
+import {
+  MAX_PHOTOS, brandLogo, factsOf, loadTheme, mapLimit, measure, readPhoto, slideOrder, buildCarousel, type Offer, type Photo,
+} from "./generations.js";
+import { TEXT_LIMITS, lengthWarnings, numberWarnings, type Warning } from "./quality.js";
+import {
+  StepError, checkPhotoPlan, describe, guardOpen, invalidateAfter, rowsOf, stepData, syncCarousels, viewOf,
+  type PhotosData, type SlidesData, type Step, type StepRow,
+} from "./steps.js";
+
+/** Photos decoded at the same time, to bound memory. */
+const PHOTO_CONCURRENCY = 4;
+
+export interface StepRunDeps {
+  db: Database;
+  storage: Storage;
+  generator: StepGenerator;
+  model?: string;
+}
+
+export type RunOptions =
+  | { step: "photos"; prefs?: PhotoPrefs }
+  | { step: "texts"; field?: SlideField }
+  | { step: "caption"; field?: CaptionField };
+
+/** Gallery pairs to ask for: every photo but the cover (and a closing photo, from four up) in pairs, at most four. */
+export function galleryPairsFor(usable: number) {
+  const closing = usable >= 4 ? 1 : 0;
+  return Math.min(4, Math.max(0, Math.floor((usable - 1 - closing) / 2)));
+}
+
+const SLIDE_LIMITS = Object.fromEntries(SLIDE_FIELDS.map((field) => [field, TEXT_LIMITS[field]])) as Record<SlideField, number>;
+
+/** Warnings on slide texts: numbers the offer does not have, and texts over their limit. */
+export function slideTextWarnings(offer: Offer, texts: SlideTexts): Warning[] {
+  return [...numberWarnings(offer, texts), ...lengthWarnings(texts, SLIDE_LIMITS)];
+}
+
+/** Warnings on a caption: numbers, length, and alt texts that do not match the slides. */
+export function captionWarnings(offer: Offer, texts: CaptionTexts, slideCount: number | null): Warning[] {
+  return [
+    ...numberWarnings(offer, { caption: texts.caption }),
+    ...lengthWarnings({ caption: texts.caption }, TEXT_LIMITS),
+    ...(slideCount !== null && texts.alt_texts.length !== slideCount
+      ? [{ code: "alt_texts_mismatch" as const, expected: slideCount, actual: texts.alt_texts.length }]
+      : []),
+  ];
+}
+
+async function brandName(db: Database, brandKitId: string | null) {
+  if (!brandKitId) return null;
+  return (await db.get<{ name: string }>("SELECT name FROM brand_kits WHERE id = ?", [brandKitId]))?.name ?? null;
+}
+
+/**
+ * Starts Claude on a step in the background. The step shows as generating;
+ * when the answer lands it is ready, or stale if something it depends on
+ * changed meanwhile. Throws a StepError when the step cannot start.
+ */
+export async function startStepRun(deps: StepRunDeps, offer: Offer, language: string, options: RunOptions) {
+  const { step } = options;
+  if (step === "photos") {
+    if (offer.photos.length === 0) throw new StepError("Add at least one photo on the object step.", 400);
+    if (offer.photos.length > MAX_PHOTOS) throw new StepError(`At most ${MAX_PHOTOS} photos can be chosen from; remove ${offer.photos.length - MAX_PHOTOS} on the object step.`, 400);
+  }
+  const started = await deps.db.atomic((tx) => {
+    const rows = rowsOf(tx, offer);
+    const row = guardOpen(rows, step, language);
+    if ("field" in options && options.field && !row.data) {
+      throw new StepError(`There is no text yet to rewrite one field of; generate ${describe(step, language)} first.`, 409);
+    }
+    const generation = tx.get<{ id: string }>(
+      "INSERT INTO generations (offer_id, status, model, step, language) VALUES (?, 'running', ?, ?, ?) RETURNING id",
+      [offer.id, deps.model ?? null, step, language || null])!;
+    tx.run("UPDATE offer_steps SET status = 'generating', error = NULL, updated_at = datetime('now') WHERE offer_id = ? AND step = ? AND language = ?",
+      [offer.id, step, language]);
+    const after = rowsOf(tx, offer);
+    return { generationId: generation.id, row, rows: after };
+  });
+  void runStep(deps, offer, language, options, started.generationId, started.row, started.rows);
+  return { generation_id: started.generationId, view: viewOf(started.rows, started.rows.find((r) => r.step === step && r.language === language)!) };
+}
+
+async function runStep(deps: StepRunDeps, offer: Offer, language: string, options: RunOptions, generationId: string, row: StepRow, rows: StepRow[]) {
+  const { db } = deps;
+  const { step } = options;
+  try {
+    const { data, warnings } = await produce(deps, offer, language, options, row, rows);
+    await db.atomic((tx) => {
+      // Something it was made from changed while Claude worked: keep the result, but as stale.
+      const now = tx.get<{ revision: number }>("SELECT revision FROM offer_steps WHERE offer_id = ? AND step = ? AND language = ?", [offer.id, step, language]);
+      if (!now) return;
+      tx.run(
+        `UPDATE offer_steps SET status = ?, data = ?, warnings = ?, model = ?, error = NULL, approved_at = NULL,
+         revision = revision + 1, updated_at = datetime('now') WHERE offer_id = ? AND step = ? AND language = ?`,
+        [now.revision === row.revision ? "ready" : "stale", JSON.stringify(data), JSON.stringify(warnings), deps.model ?? null, offer.id, step, language],
+      );
+      invalidateAfter(tx, offer.id, step, language);
+      syncCarousels(tx, offer.id);
+      tx.run("UPDATE generations SET status = 'done', plan = ?, finished_at = datetime('now') WHERE id = ?", [JSON.stringify(data), generationId]);
+    });
+  } catch (error) {
+    if (!(error instanceof GenerationError) && !(error instanceof StepError)) console.error(`Step run ${generationId} failed:`, error);
+    const message = error instanceof GenerationError || error instanceof StepError
+      ? error.message
+      : `The generation failed: ${error instanceof Error ? error.message.split("\n")[0] : String(error)}`;
+    await db.atomic((tx) => {
+      tx.run("UPDATE offer_steps SET status = 'failed', error = ?, updated_at = datetime('now') WHERE offer_id = ? AND step = ? AND language = ?",
+        [message, offer.id, step, language]);
+      tx.run("UPDATE generations SET status = 'failed', error = ?, finished_at = datetime('now') WHERE id = ?", [message, generationId]);
+    }).catch(() => {});
+  }
+}
+
+const rowOf = (rows: StepRow[], step: Step, language = "") => rows.find((row) => row.step === step && row.language === language);
+
+async function produce(deps: StepRunDeps, offer: Offer, language: string, options: RunOptions, row: StepRow, rows: StepRow[]) {
+  const { db, storage, generator } = deps;
+  const facts = factsOf(offer);
+  const lang = language as Offer["languages"][number];
+
+  if (options.step === "photos") {
+    const prefs = options.prefs ?? stepData<PhotosData>(row)?.prefs ?? { cover: null, excluded: [] };
+    for (const index of [...prefs.excluded, ...(prefs.cover === null ? [] : [prefs.cover])]) {
+      if (index >= offer.photos.length) throw new StepError(`Photo ${index + 1} is not in the offer any more. Choose the photos again.`, 400);
+    }
+    if (prefs.cover !== null && prefs.excluded.includes(prefs.cover)) throw new StepError("The pinned cover is also excluded.", 400);
+    const photos = await mapLimit(offer.photos, PHOTO_CONCURRENCY, (url, index) => readPhoto(storage, url, index));
+    const usable = photos.length - prefs.excluded.length;
+    if (usable < 1) throw new StepError("Every photo is excluded; keep at least one.", 400);
+    const plan = await generator.photos({
+      offer: facts,
+      photos: photos.map((photo, index) => ({ index, jpeg: photo.jpeg })),
+      galleryPairs: galleryPairsFor(usable),
+      seamless: offer.seamless,
+      prefs,
+    });
+    // Claude was told what is fixed; an answer that ignores it fails rather than being repaired.
+    try {
+      checkPhotoPlan(plan, photos.length, prefs);
+    } catch (error) {
+      throw new GenerationError(`Claude's photo plan was not usable: ${(error as Error).message}`, 502);
+    }
+    const data: PhotosData = { ...plan, panorama: offer.seamless ? plan.panorama : null, prefs };
+    return { data, warnings: plan.dropped.length ? [{ code: "photos_dropped" as const, count: plan.dropped.length }] : [] };
+  }
+
+  const brand = await brandName(db, offer.brand_kit_id);
+
+  if (options.step === "texts") {
+    const plan = stepData<PhotosData>(rowOf(rows, "photos"));
+    if (!plan) throw new StepError("Approve the photos first.", 409);
+    const current = stepData<SlideTexts>(row) ?? undefined;
+    const answer = await generator.texts({
+      offer: facts, language: lang, plan, limits: SLIDE_LIMITS, brand, notes: offer.notes,
+      current, field: options.field,
+    });
+    const data: SlideTexts = options.field && current ? { ...current, [options.field]: answer[options.field] } : pickSlideTexts(answer);
+    for (const field of SLIDE_FIELDS) {
+      if (!data[field].trim()) throw new GenerationError(`Claude left the ${field} empty. Try again.`, 502);
+    }
+    return { data, warnings: slideTextWarnings(offer, data) };
+  }
+
+  const texts = stepData<SlideTexts>(rowOf(rows, "texts", language));
+  const slides = stepData<SlidesData>(rowOf(rows, "slides", language));
+  if (!texts || !slides) throw new StepError("Approve the slides first.", 409);
+  const current = stepData<CaptionTexts>(row) ?? undefined;
+  const answer = await generator.caption({
+    offer: facts, language: lang, texts, slides: slides.slides, brand, notes: offer.notes, limit: TEXT_LIMITS.caption,
+    current, field: options.field,
+  });
+  const data: CaptionTexts = options.field && current ? { ...current, [options.field]: answer[options.field] } : {
+    caption: answer.caption, hashtags: answer.hashtags, alt_texts: answer.alt_texts,
+  };
+  if (!data.caption.trim()) throw new GenerationError("Claude left the caption empty. Try again.", 502);
+  return { data, warnings: captionWarnings(offer, data, slides.slides.length) };
+}
+
+const pickSlideTexts = (texts: SlideTexts): SlideTexts => Object.fromEntries(SLIDE_FIELDS.map((field) => [field, texts[field]])) as SlideTexts;
+
+// ── Slides ────────────────────────────────────────────────────────────
+
+async function photoSizes(storage: Storage, urls: string[]): Promise<Photo[]> {
+  return mapLimit(urls, PHOTO_CONCURRENCY, async (url, index) => {
+    const stored = await getUpload(storage, url.slice("/api/uploads/".length));
+    if (!stored) throw new StepError(`Photo ${index + 1} is no longer in the uploads. Replace it on the object step.`, 400);
+    try {
+      const { width, height } = await measure(stored.data);
+      if (!width || !height) throw new Error("no size");
+      return { url, width, height };
+    } catch {
+      throw new StepError(`Photo ${index + 1} could not be read as an image. Replace it on the object step.`, 400);
+    }
+  });
+}
+
+/**
+ * Builds (or rebuilds) a language's carousel from the approved photos, design
+ * and texts. A rebuild replaces the pages of the same design, so the carousel
+ * keeps its id; edits made in the editor since are replaced too.
+ */
+export async function buildSlides(deps: Pick<StepRunDeps, "db" | "storage">, offer: Offer, language: string) {
+  const { db, storage } = deps;
+  const { rows } = await db.atomic((tx) => {
+    const current = rowsOf(tx, offer);
+    guardOpen(current, "slides", language);
+    return { rows: current };
+  });
+  const plan = stepData<PhotosData>(rowOf(rows, "photos"));
+  const texts = stepData<SlideTexts>(rowOf(rows, "texts", language));
+  if (!plan || !texts) throw new StepError("Approve the photos and the texts first.", 409);
+  const theme = await loadTheme(db, offer.theme_design_id);
+  if (!theme) throw new StepError("The offer's theme is no longer a template with a cover page. Choose another theme on the design step.", 400);
+  checkPhotoPlan(plan, offer.photos.length);
+  const photos = await photoSizes(storage, offer.photos);
+  const logo = await brandLogo(db, storage, offer.brand_kit_id);
+  const built = buildCarousel(theme, offer, plan, texts, photos, logo);
+  const kinds = slideOrder(theme.pages).flatMap((kind) => (kind === "gallery" ? plan.pairs.map(() => "gallery") : [kind]));
+  const name = `${offer.title} — ${language.toUpperCase()}`;
+
+  return db.atomic((tx) => {
+    const current = rowsOf(tx, offer);
+    const row = guardOpen(current, "slides", language);
+    const previous = stepData<SlidesData>(row);
+    const carousel = previous && tx.get<{ id: string; design_id: string }>("SELECT id, design_id FROM carousels WHERE id = ?", [previous.carousel_id]);
+    let carouselId: string;
+    let designId: string;
+    if (carousel) {
+      ({ id: carouselId, design_id: designId } = carousel);
+      tx.run("DELETE FROM pages WHERE design_id = ?", [designId]);
+      tx.run("UPDATE designs SET name = ?, canvas_json = ?, width = ?, height = ?, updated_at = datetime('now') WHERE id = ?",
+        [name, built.pages[0].canvas_json, theme.width, theme.height, designId]);
+      tx.run("UPDATE carousels SET warnings = ? WHERE id = ?", [JSON.stringify(built.warnings), carouselId]);
+    } else {
+      const generation = tx.get<{ id: string }>(
+        "INSERT INTO generations (offer_id, status, step, language, finished_at) VALUES (?, 'done', 'slides', ?, datetime('now')) RETURNING id",
+        [offer.id, language])!;
+      designId = crypto.randomUUID();
+      tx.run("INSERT INTO designs (id, name, canvas_json, width, height) VALUES (?, ?, ?, ?, ?)",
+        [designId, name, built.pages[0].canvas_json, theme.width, theme.height]);
+      carouselId = tx.get<{ id: string }>(
+        "INSERT INTO carousels (offer_id, generation_id, language, design_id, warnings) VALUES (?, ?, ?, ?, ?) RETURNING id",
+        [offer.id, generation.id, language, designId, JSON.stringify(built.warnings)])!.id;
+    }
+    for (const [index, page] of built.pages.entries()) {
+      tx.run("INSERT INTO pages (id, design_id, title, canvas_json, sort_order) VALUES (?, ?, ?, ?, ?)",
+        [crypto.randomUUID(), designId, page.title, page.canvas_json, index]);
+    }
+    const data: SlidesData = { carousel_id: carouselId, design_id: designId, slides: kinds };
+    tx.run(
+      `UPDATE offer_steps SET status = 'ready', data = ?, warnings = ?, error = NULL, approved_at = NULL, revision = revision + 1,
+       updated_at = datetime('now') WHERE offer_id = ? AND step = 'slides' AND language = ?`,
+      [JSON.stringify(data), JSON.stringify(built.warnings), offer.id, language]);
+    invalidateAfter(tx, offer.id, "slides", language);
+    syncCarousels(tx, offer.id);
+    const after = rowsOf(tx, offer);
+    return viewOf(after, rowOf(after, "slides", language)!);
+  });
+}

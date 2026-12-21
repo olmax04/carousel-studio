@@ -15,7 +15,7 @@ async function memoryDatabase(t: TestContext) {
 test("opening a fresh database creates the schema and enforces foreign keys", async (t) => {
   const db = await memoryDatabase(t);
   const tables = await db.query<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name");
-  assert.deepEqual(tables.map(({ name }) => name).filter((name) => !name.startsWith("sqlite_")), ["brand_kits", "carousels", "designs", "generations", "offers", "pages", "templates", "vidoro_imports"]);
+  assert.deepEqual(tables.map(({ name }) => name).filter((name) => !name.startsWith("sqlite_")), ["brand_kits", "carousels", "designs", "generations", "offer_steps", "offers", "pages", "templates", "vidoro_imports"]);
   const pragma = await db.get<{ foreign_keys: number }>("PRAGMA foreign_keys");
   assert.equal(pragma?.foreign_keys, 1);
   await assert.rejects(async () => db.run("INSERT INTO pages (design_id, title) VALUES (?, ?)", ["no-such-design", "Orphan"]), /FOREIGN KEY/i);

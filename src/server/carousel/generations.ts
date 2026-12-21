@@ -10,8 +10,8 @@ import { fillPages } from "../fields.js";
 import type { Storage } from "../storage/index.js";
 import { getUpload } from "../uploads.js";
 import { containFit, coverFit } from "./cover-fit.js";
-import { GenerationError, type CarouselGenerator, type Language, type OfferFacts, type Plan, type PlanTexts, type TextField } from "./generator.js";
-import { TEXT_LIMITS, lengthWarnings, numberWarnings, safeZoneWarnings, type Warning } from "./quality.js";
+import { GenerationError, type CarouselGenerator, type Language, type OfferFacts, type Plan, type PlanTexts, type SlideTexts, type TextField, SLIDE_FIELDS } from "./generator.js";
+import { TEXT_LIMITS, lengthWarnings, numberWarnings, safeZoneWarnings, type NumberFacts, type Warning } from "./quality.js";
 import { roleOf } from "./themes.js";
 
 /** The generator sees at most this many photos; an offer with more cannot be generated. */
@@ -27,7 +27,17 @@ export interface Offer extends OfferFacts {
   languages: Language[];
   theme_design_id: string;
   brand_kit_id: string | null;
+  format: "4:5" | "3:4";
+  seamless: boolean;
+  notes: string;
 }
+
+/** The facts handed to a generator, without the offer's ids and settings. */
+export const factsOf = (offer: Offer): OfferFacts => ({
+  kind: offer.kind, title: offer.title, location: offer.location, price: offer.price, currency: offer.currency,
+  area_m2: offer.area_m2, rooms: offer.rooms, floor: offer.floor, features: offer.features,
+  description: offer.description, cta: offer.cta, contact: offer.contact,
+});
 
 export interface GenerationRow {
   id: string;
@@ -54,10 +64,9 @@ interface ThemePage {
 
 /** At startup: generations still queued or running were cut off by a restart, so mark them failed. */
 export async function failInterruptedGenerations(db: Database): Promise<void> {
-  await db.run(
-    "UPDATE generations SET status = 'failed', error = ?, finished_at = datetime('now') WHERE status IN ('queued', 'running')",
-    ["The server restarted before this generation finished. Start it again."],
-  );
+  const message = "The server restarted before this generation finished. Start it again.";
+  await db.run("UPDATE generations SET status = 'failed', error = ?, finished_at = datetime('now') WHERE status IN ('queued', 'running')", [message]);
+  await db.run("UPDATE offer_steps SET status = 'failed', error = ?, updated_at = datetime('now') WHERE status = 'generating'", [message]);
 }
 
 /**
@@ -111,7 +120,7 @@ function galleryPairs(pages: ThemePage[], photoCount: number) {
 }
 
 /** The slides in the order buildCarousel makes them, "gallery" standing for one page per pair. */
-function slideOrder(pages: ThemePage[]) {
+export function slideOrder(pages: ThemePage[]) {
   const has = (role: string) => pages.some((page) => roleOf(page.title) === role);
   return [
     "cover",
@@ -121,7 +130,7 @@ function slideOrder(pages: ThemePage[]) {
   ];
 }
 
-async function mapLimit<T, R>(items: T[], limit: number, map: (item: T, index: number) => Promise<R>): Promise<R[]> {
+export async function mapLimit<T, R>(items: T[], limit: number, map: (item: T, index: number) => Promise<R>): Promise<R[]> {
   const results: R[] = new Array(items.length);
   let next = 0;
   await Promise.all(Array.from({ length: Math.min(limit, items.length) }, async () => {
@@ -133,19 +142,19 @@ async function mapLimit<T, R>(items: T[], limit: number, map: (item: T, index: n
   return results;
 }
 
-interface Photo {
+export interface Photo {
   url: string;
   width: number;
   height: number;
 }
 
-async function measure(data: Uint8Array) {
+export async function measure(data: Uint8Array) {
   const meta = await sharp(data).metadata();
   // Browsers draw photos upright by their EXIF orientation, so crop in those dimensions.
   return { width: meta.autoOrient?.width ?? meta.width, height: meta.autoOrient?.height ?? meta.height };
 }
 
-async function readPhoto(storage: Storage, url: string, index: number): Promise<Photo & { jpeg: Uint8Array }> {
+export async function readPhoto(storage: Storage, url: string, index: number): Promise<Photo & { jpeg: Uint8Array }> {
   const stored = await getUpload(storage, url.slice("/api/uploads/".length));
   if (!stored) throw new GenerationError(`Photo ${index + 1} is no longer in the uploads. Replace it in the offer.`, 400);
   try {
@@ -160,7 +169,7 @@ async function readPhoto(storage: Storage, url: string, index: number): Promise<
 }
 
 /** The brand kit's first logo, measured when it is an upload; null when the offer has no kit or the kit no logo. */
-async function brandLogo(db: Database, storage: Storage, brandKitId: string | null): Promise<{ url: string; size?: { width: number; height: number } } | null> {
+export async function brandLogo(db: Database, storage: Storage, brandKitId: string | null): Promise<{ url: string; size?: { width: number; height: number } } | null> {
   if (!brandKitId) return null;
   const kit = await db.get<{ logos: string }>("SELECT logos FROM brand_kits WHERE id = ?", [brandKitId]);
   let url: unknown;
@@ -203,16 +212,19 @@ export function validatePlan(plan: Plan, photoCount: number, languages: Language
   }
 }
 
-interface Built {
-  language: Language;
+export interface BuiltPages {
   pages: { title: string; canvas_json: string }[];
-  texts: PlanTexts;
   warnings: Warning[];
 }
 
+export type Theme = NonNullable<Awaited<ReturnType<typeof loadTheme>>>;
+export type Logo = Awaited<ReturnType<typeof brandLogo>>;
+/** The photo choice a carousel is built from (a whole-offer Plan or a step's PhotoPlan). */
+export type BuildPlan = Pick<Plan, "cover" | "pairs" | "cta_photo" | "dropped">;
+
 /** One carousel's pages: cover, the theme's other pages as they are, one gallery page per pair, cta. */
-function buildCarousel(theme: NonNullable<Awaited<ReturnType<typeof loadTheme>>>, offer: Offer, plan: Plan, texts: PlanTexts, photos: Photo[],
-  logo: Awaited<ReturnType<typeof brandLogo>>): Built {
+export function buildCarousel(theme: Theme, offer: Pick<Offer, "contact"> & NumberFacts, plan: BuildPlan, texts: SlideTexts,
+  photos: Photo[], logo: Logo): BuiltPages {
   const byRole = (role: string) => theme.pages.find((page) => roleOf(page.title) === role);
   const cover = byRole("cover")!;
   const gallery = byRole("gallery");
@@ -253,20 +265,19 @@ function buildCarousel(theme: NonNullable<Awaited<ReturnType<typeof loadTheme>>>
     ...(cta ? [fill(cta, common)] : []),
   ];
 
-  const written: Partial<Record<TextField, string>> = {
-    headline: texts.headline, subline: texts.subline, price: texts.price,
-    cta_title: texts.cta_title, cta_button: texts.cta_button, caption: texts.caption,
-  };
+  const written: Partial<Record<TextField, string>> = Object.fromEntries(SLIDE_FIELDS.map((field) => [field, texts[field]]));
   const warnings: Warning[] = [
     ...numberWarnings(offer, written),
     ...lengthWarnings(written, TEXT_LIMITS),
     ...safeZoneWarnings(pages.map((page) => readCanvas(page.canvas_json) as { objects: Node[] }), theme.width),
     ...(plan.dropped.length ? [{ code: "photos_dropped" as const, count: plan.dropped.length }] : []),
-    ...(texts.alt_texts.length !== pages.length
-      ? [{ code: "alt_texts_mismatch" as const, expected: pages.length, actual: texts.alt_texts.length }]
-      : []),
   ];
-  return { language: texts.language, pages, texts, warnings };
+  return { pages, warnings };
+}
+
+interface Built extends BuiltPages {
+  language: Language;
+  texts: PlanTexts;
 }
 
 async function runGeneration({ db, storage, generator }: GenerationDeps, offer: Offer, id: string) {
@@ -280,11 +291,7 @@ async function runGeneration({ db, storage, generator }: GenerationDeps, offer: 
 
     const { languages } = offer;
     const plan = await generator.generate({
-      offer: {
-        kind: offer.kind, title: offer.title, location: offer.location, price: offer.price, currency: offer.currency,
-        area_m2: offer.area_m2, rooms: offer.rooms, floor: offer.floor, features: offer.features,
-        description: offer.description, cta: offer.cta, contact: offer.contact,
-      },
+      offer: factsOf(offer),
       languages,
       photos: photos.map((photo, index) => ({ index, jpeg: photo.jpeg })),
       galleryPairs: galleryPairs(theme.pages, photos.length),
@@ -295,8 +302,21 @@ async function runGeneration({ db, storage, generator }: GenerationDeps, offer: 
 
     const logo = await brandLogo(db, storage, offer.brand_kit_id);
     // Everything is built before anything is written, so a failure leaves no half carousel.
-    const built = languages.map((language) =>
-      buildCarousel(theme, offer, plan, plan.languages.find((entry) => entry.language === language)!, photos, logo));
+    const built: Built[] = languages.map((language) => {
+      const texts = plan.languages.find((entry) => entry.language === language)!;
+      const { pages, warnings } = buildCarousel(theme, offer, plan, texts, photos, logo);
+      return {
+        language, texts, pages,
+        warnings: [
+          ...warnings,
+          ...numberWarnings(offer, { caption: texts.caption }),
+          ...lengthWarnings({ caption: texts.caption }, TEXT_LIMITS),
+          ...(texts.alt_texts.length !== pages.length
+            ? [{ code: "alt_texts_mismatch" as const, expected: pages.length, actual: texts.alt_texts.length }]
+            : []),
+        ],
+      };
+    });
 
     // The offer may have been deleted while Claude was writing: then there is nothing to write to.
     const alive = await db.get("SELECT 1 FROM generations g JOIN offers o ON o.id = g.offer_id WHERE g.id = ?", [id]);

@@ -5,6 +5,7 @@
 import { createRoute, z, type OpenAPIHono } from "@hono/zod-openapi";
 import { preferredVidoroTheme } from "../../shared/carousel-theme-ids.js";
 import { MAX_PHOTOS } from "../carousel/generations.js";
+import { offerChanged } from "../carousel/steps.js";
 import { OfferBodySchema, OfferSchema, THEME_NOT_TEMPLATE, insertOffer, toOffer, type OfferRow } from "../carousel/routes.js";
 import { isTemplateDesign, listThemes } from "../carousel/themes.js";
 import type { Database } from "../db.js";
@@ -204,6 +205,7 @@ export function mountVidoroRoutes(app: OpenAPIHono, { db, storage, vidoro }: Vid
         const downloaded = unchanged ? null : await downloadPhotos(vidoro, source, sources);
         // Not one photo came down although VIDORO has some: keep the offer's photos rather than empty them.
         const photos = downloaded && (downloaded.photos.length > 0 || sources.length === 0) ? downloaded.photos : null;
+        const before = await db.get<OfferRow>("SELECT * FROM offers WHERE id = ?", [existing.offer_id]);
         const row = await db.get<OfferRow>(
           `UPDATE offers SET kind = ?, title = ?, location = ?, price = ?, currency = ?, area_m2 = ?, rooms = ?, features = ?, description = ?,
            photos = COALESCE(?, photos), languages = COALESCE(?, languages), theme_design_id = COALESCE(?, theme_design_id), updated_at = datetime('now')
@@ -213,7 +215,8 @@ export function mountVidoroRoutes(app: OpenAPIHono, { db, storage, vidoro }: Vid
             body.theme_design_id ?? null, existing.offer_id],
         );
         // Deleted while the photos downloaded: nothing left to refresh.
-        if (!row) return c.json({ error: "The imported offer was deleted during the import. Import it again." }, 410);
+        if (!row || !before) return c.json({ error: "The imported offer was deleted during the import. Import it again." }, 410);
+        await offerChanged(db, toOffer(before), toOffer(row));
         // Only a complete download is remembered, so the next import retries an incomplete one.
         if (downloaded?.failed === 0) {
           await db.run("UPDATE vidoro_imports SET source_photos = ?, imported_at = datetime('now') WHERE vidoro_id = ?", [JSON.stringify(sources), vidoroId]);

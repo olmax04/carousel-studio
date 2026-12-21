@@ -5,8 +5,32 @@ export interface Database {
   query<T = Record<string, unknown>>(sql: string, params?: unknown[]): Promise<T[]>;
   get<T = Record<string, unknown>>(sql: string, params?: unknown[]): Promise<T | undefined>;
   run(sql: string, params?: unknown[]): Promise<{ changes: number; lastInsertRowid: number }>;
+  /**
+   * Runs `fn` in one SQLite transaction. `fn` is synchronous, so no other
+   * request's statements can run in the middle of it; a throw rolls it back.
+   */
+  atomic<T>(fn: (tx: SyncDatabase) => T): Promise<T>;
   close(): Promise<void>;
 }
+
+/** The same queries without promises, for use inside `atomic`. */
+export interface SyncDatabase {
+  query<T = Record<string, unknown>>(sql: string, params?: unknown[]): T[];
+  get<T = Record<string, unknown>>(sql: string, params?: unknown[]): T | undefined;
+  run(sql: string, params?: unknown[]): { changes: number; lastInsertRowid: number };
+}
+
+/**
+ * Columns added after a table first shipped. schema.sql only creates what is
+ * missing (IF NOT EXISTS), so an older database gets them here.
+ */
+const ADDED_COLUMNS: [table: string, column: string, definition: string][] = [
+  ["offers", "format", "TEXT NOT NULL DEFAULT '4:5'"],
+  ["offers", "seamless", "INTEGER NOT NULL DEFAULT 0"],
+  ["offers", "notes", "TEXT NOT NULL DEFAULT ''"],
+  ["generations", "step", "TEXT"],
+  ["generations", "language", "TEXT"],
+];
 
 // SQLite binds no booleans and no undefined; store them as D1 did (0/1, NULL).
 function bind(params: unknown[]): SQLInputValue[] {
@@ -19,16 +43,42 @@ export async function openDatabase(path: string): Promise<Database> {
   db.exec("PRAGMA foreign_keys = ON");
   if (path !== ":memory:") db.exec("PRAGMA journal_mode = WAL");
   db.exec(await readFile("schema.sql", "utf8"));
-  return {
-    async query<T>(sql: string, params: unknown[] = []) {
+  for (const [table, column, definition] of ADDED_COLUMNS) {
+    const columns = db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[];
+    if (!columns.some((existing) => existing.name === column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+  }
+  const sync: SyncDatabase = {
+    query<T>(sql: string, params: unknown[] = []) {
       return db.prepare(sql).all(...bind(params)) as T[];
     },
-    async get<T>(sql: string, params: unknown[] = []) {
+    get<T>(sql: string, params: unknown[] = []) {
       return db.prepare(sql).get(...bind(params)) as T | undefined;
     },
-    async run(sql: string, params: unknown[] = []) {
+    run(sql: string, params: unknown[] = []) {
       const result = db.prepare(sql).run(...bind(params));
       return { changes: Number(result.changes), lastInsertRowid: Number(result.lastInsertRowid) };
+    },
+  };
+  return {
+    async query<T>(sql: string, params: unknown[] = []) {
+      return sync.query<T>(sql, params);
+    },
+    async get<T>(sql: string, params: unknown[] = []) {
+      return sync.get<T>(sql, params);
+    },
+    async run(sql: string, params: unknown[] = []) {
+      return sync.run(sql, params);
+    },
+    async atomic<T>(fn: (tx: SyncDatabase) => T) {
+      db.exec("BEGIN IMMEDIATE");
+      try {
+        const result = fn(sync);
+        db.exec("COMMIT");
+        return result;
+      } catch (error) {
+        db.exec("ROLLBACK");
+        throw error;
+      }
     },
     async close() {
       db.close();
