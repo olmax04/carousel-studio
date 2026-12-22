@@ -76,7 +76,7 @@ function offerText({ offer, languages, photos, galleryPairs, slides, limits }: G
 }
 
 /** Maps an SDK error by its HTTP status; the message is shown to the user as is. */
-function generationError(error: unknown): GenerationError {
+export function generationError(error: unknown): GenerationError {
   if (error instanceof GenerationError) return error;
   const status = (error as { status?: unknown }).status;
   if (status === 401 || status === 403) return new GenerationError("The Anthropic API rejected the key. Check ANTHROPIC_API_KEY.", 503);

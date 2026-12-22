@@ -13,6 +13,7 @@ WORKDIR /app
 COPY --from=build /app/node_modules ./node_modules
 RUN mkdir -p /data && chown node:node /data
 COPY --from=build /app/package.json /app/schema.sql ./
+COPY --from=build /app/skills ./skills
 COPY --from=build /app/dist ./dist
 COPY --from=build /app/dist-server ./dist-server
 USER node

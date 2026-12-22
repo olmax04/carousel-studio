@@ -6,12 +6,12 @@ import type { Database } from "../db.js";
 import type { Storage } from "../storage/index.js";
 import { getUpload } from "../uploads.js";
 import {
-  GenerationError, SLIDE_FIELDS, type CaptionField, type CaptionTexts, type PhotoPrefs, type SlideField, type SlideTexts, type StepGenerator,
+  GenerationError, SLIDE_FIELDS, type CaptionField, type Language, type CaptionTexts, type PhotoPrefs, type SlideField, type SlideTexts, type StepGenerator,
 } from "./generator.js";
 import {
   MAX_PHOTOS, brandLogo, factsOf, loadTheme, mapLimit, measure, readPhoto, slideOrder, buildCarousel, type Offer, type Photo,
 } from "./generations.js";
-import { TEXT_LIMITS, lengthWarnings, numberWarnings, type Warning } from "./quality.js";
+import { TEXT_LIMITS, lengthWarnings, numberWarnings, slopWarnings, type Warning } from "./quality.js";
 import {
   StepError, checkPhotoPlan, describe, guardOpen, invalidateAfter, rowsOf, stepData, syncCarousels, viewOf,
   type PhotosData, type SlidesData, type Step, type StepRow,
@@ -40,20 +40,38 @@ export function galleryPairsFor(usable: number) {
 
 const SLIDE_LIMITS = Object.fromEntries(SLIDE_FIELDS.map((field) => [field, TEXT_LIMITS[field]])) as Record<SlideField, number>;
 
-/** Warnings on slide texts: numbers the offer does not have, and texts over their limit. */
-export function slideTextWarnings(offer: Offer, texts: SlideTexts): Warning[] {
-  return [...numberWarnings(offer, texts), ...lengthWarnings(texts, SLIDE_LIMITS)];
+/** Warnings on slide texts: numbers the offer does not have, texts over their limit, stock phrases. */
+export function slideTextWarnings(offer: Offer, texts: SlideTexts, language: Language): Warning[] {
+  return [...numberWarnings(offer, texts), ...lengthWarnings(texts, SLIDE_LIMITS), ...slopWarnings(language, texts)];
 }
 
-/** Warnings on a caption: numbers, length, and alt texts that do not match the slides. */
-export function captionWarnings(offer: Offer, texts: CaptionTexts, slideCount: number | null): Warning[] {
+/** Warnings on a caption: numbers, length, stock phrases, and alt texts that do not match the slides. */
+export function captionWarnings(offer: Offer, texts: CaptionTexts, slideCount: number | null, language: Language): Warning[] {
   return [
     ...numberWarnings(offer, { caption: texts.caption }),
     ...lengthWarnings({ caption: texts.caption }, TEXT_LIMITS),
+    ...slopWarnings(language, { caption: texts.caption, alt_texts: texts.alt_texts }),
     ...(slideCount !== null && texts.alt_texts.length !== slideCount
       ? [{ code: "alt_texts_mismatch" as const, expected: slideCount, actual: texts.alt_texts.length }]
       : []),
   ];
+}
+
+/**
+ * The warnings worth one more request: a number the offer does not have, a
+ * text over its limit, a stock phrase, alt texts that do not match the slides.
+ * Each is described as a problem for Claude to fix.
+ */
+export function problemsOf(warnings: Warning[]): string[] {
+  return warnings.flatMap((warning) => {
+    switch (warning.code) {
+      case "number_not_in_offer": return [`${warning.field}: "${warning.value}" is not a number from the offer; use only the offer's numbers.`];
+      case "text_too_long": return [`${warning.field}: ${warning.length} characters, the limit is ${warning.limit}; shorten it.`];
+      case "banned_phrase": return [`${warning.field}: remove the stock phrase "${warning.phrase}" and say something concrete instead.`];
+      case "alt_texts_mismatch": return [`alt_texts: ${warning.actual} given, the carousel has ${warning.expected} slides; write exactly one per slide.`];
+      default: return [];
+    }
+  });
 }
 
 async function brandName(db: Database, brandKitId: string | null) {
@@ -126,7 +144,7 @@ const rowOf = (rows: StepRow[], step: Step, language = "") => rows.find((row) =>
 async function produce(deps: StepRunDeps, offer: Offer, language: string, options: RunOptions, row: StepRow, rows: StepRow[]) {
   const { db, storage, generator } = deps;
   const facts = factsOf(offer);
-  const lang = language as Offer["languages"][number];
+  const lang = language as Language;
 
   if (options.step === "photos") {
     const prefs = options.prefs ?? stepData<PhotosData>(row)?.prefs ?? { cover: null, excluded: [] };
@@ -137,18 +155,25 @@ async function produce(deps: StepRunDeps, offer: Offer, language: string, option
     const photos = await mapLimit(offer.photos, PHOTO_CONCURRENCY, (url, index) => readPhoto(storage, url, index));
     const usable = photos.length - prefs.excluded.length;
     if (usable < 1) throw new StepError("Every photo is excluded; keep at least one.", 400);
-    const plan = await generator.photos({
+    const ask = (problems?: string[]) => generator.photos({
       offer: facts,
       photos: photos.map((photo, index) => ({ index, jpeg: photo.jpeg })),
       galleryPairs: galleryPairsFor(usable),
       seamless: offer.seamless,
       prefs,
+      problems,
     });
-    // Claude was told what is fixed; an answer that ignores it fails rather than being repaired.
+    // An answer that breaks the rules gets one more request naming the problem, then fails rather than being repaired.
+    let plan = await ask();
     try {
       checkPhotoPlan(plan, photos.length, prefs);
-    } catch (error) {
-      throw new GenerationError(`Claude's photo plan was not usable: ${(error as Error).message}`, 502);
+    } catch (first) {
+      plan = await ask([(first as Error).message]);
+      try {
+        checkPhotoPlan(plan, photos.length, prefs);
+      } catch (error) {
+        throw new GenerationError(`Claude's photo plan was not usable: ${(error as Error).message}`, 502);
+      }
     }
     const data: PhotosData = { ...plan, panorama: offer.seamless ? plan.panorama : null, prefs };
     return { data, warnings: plan.dropped.length ? [{ code: "photos_dropped" as const, count: plan.dropped.length }] : [] };
@@ -160,30 +185,41 @@ async function produce(deps: StepRunDeps, offer: Offer, language: string, option
     const plan = stepData<PhotosData>(rowOf(rows, "photos"));
     if (!plan) throw new StepError("Approve the photos first.", 409);
     const current = stepData<SlideTexts>(row) ?? undefined;
-    const answer = await generator.texts({
-      offer: facts, language: lang, plan, limits: SLIDE_LIMITS, brand, notes: offer.notes,
-      current, field: options.field,
-    });
-    const data: SlideTexts = options.field && current ? { ...current, [options.field]: answer[options.field] } : pickSlideTexts(answer);
-    for (const field of SLIDE_FIELDS) {
-      if (!data[field].trim()) throw new GenerationError(`Claude left the ${field} empty. Try again.`, 502);
-    }
-    return { data, warnings: slideTextWarnings(offer, data) };
+    const write = async (problems?: string[], previous = current) => {
+      const answer = await generator.texts({
+        offer: facts, language: lang, plan, limits: SLIDE_LIMITS, brand, notes: offer.notes,
+        current: previous, field: options.field, problems,
+      });
+      const data: SlideTexts = options.field && current ? { ...current, [options.field]: answer[options.field] } : pickSlideTexts(answer);
+      for (const field of SLIDE_FIELDS) {
+        if (!data[field].trim()) throw new GenerationError(`Claude left the ${field} empty. Try again.`, 502);
+      }
+      return { data, warnings: slideTextWarnings(offer, data, lang) };
+    };
+    // One more request when the quality checks find something Claude can fix; what remains is shown as warnings.
+    const first = await write();
+    const problems = problemsOf(first.warnings);
+    return problems.length ? write(problems, first.data) : first;
   }
 
   const texts = stepData<SlideTexts>(rowOf(rows, "texts", language));
   const slides = stepData<SlidesData>(rowOf(rows, "slides", language));
   if (!texts || !slides) throw new StepError("Approve the slides first.", 409);
   const current = stepData<CaptionTexts>(row) ?? undefined;
-  const answer = await generator.caption({
-    offer: facts, language: lang, texts, slides: slides.slides, brand, notes: offer.notes, limit: TEXT_LIMITS.caption,
-    current, field: options.field,
-  });
-  const data: CaptionTexts = options.field && current ? { ...current, [options.field]: answer[options.field] } : {
-    caption: answer.caption, hashtags: answer.hashtags, alt_texts: answer.alt_texts,
+  const write = async (problems?: string[], previous = current) => {
+    const answer = await generator.caption({
+      offer: facts, language: lang, texts, slides: slides.slides, brand, notes: offer.notes, limit: TEXT_LIMITS.caption,
+      current: previous, field: options.field, problems,
+    });
+    const data: CaptionTexts = options.field && current ? { ...current, [options.field]: answer[options.field] } : {
+      caption: answer.caption, hashtags: answer.hashtags, alt_texts: answer.alt_texts,
+    };
+    if (!data.caption.trim()) throw new GenerationError("Claude left the caption empty. Try again.", 502);
+    return { data, warnings: captionWarnings(offer, data, slides.slides.length, lang) };
   };
-  if (!data.caption.trim()) throw new GenerationError("Claude left the caption empty. Try again.", 502);
-  return { data, warnings: captionWarnings(offer, data, slides.slides.length) };
+  const first = await write();
+  const problems = problemsOf(first.warnings);
+  return problems.length ? write(problems, first.data) : first;
 }
 
 const pickSlideTexts = (texts: SlideTexts): SlideTexts => Object.fromEntries(SLIDE_FIELDS.map((field) => [field, texts[field]])) as SlideTexts;

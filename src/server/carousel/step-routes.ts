@@ -7,7 +7,7 @@ import type { Database } from "../db.js";
 import type { Storage } from "../storage/index.js";
 import { getUpload } from "../uploads.js";
 import {
-  CAPTION_FIELDS, SLIDE_FIELDS, type CaptionField, type CaptionTexts, type SlideField, type SlideTexts, type StepGenerator,
+  CAPTION_FIELDS, SLIDE_FIELDS, type CaptionField, type Language, type CaptionTexts, type SlideField, type SlideTexts, type StepGenerator,
 } from "./generator.js";
 import { MAX_PHOTOS, loadTheme, type Offer } from "./generations.js";
 import { toOffer, type OfferRow } from "./routes.js";
@@ -173,13 +173,13 @@ export function mountStepRoutes(app: OpenAPIHono, { db, storage, generator, mode
       }
       if (step === "texts") {
         const texts = parsed(SlideTextsSchema, { ...stepData<SlideTexts>(current), ...body }) as SlideTexts;
-        return c.json(await editStep(db, offer, step, language, texts, slideTextWarnings(offer, texts)), 200);
+        return c.json(await editStep(db, offer, step, language, texts, slideTextWarnings(offer, texts, language as Language)), 200);
       }
       if (step === "caption") {
         const texts = parsed(CaptionTextsSchema, { ...stepData<CaptionTexts>(current), ...body }) as CaptionTexts;
         const rows = await db.atomic((tx) => rowsOf(tx, offer));
         const slides = stepData<SlidesData>(rows.find((row) => row.step === "slides" && row.language === language));
-        return c.json(await editStep(db, offer, step, language, texts, captionWarnings(offer, texts, slides?.slides.length ?? null)), 200);
+        return c.json(await editStep(db, offer, step, language, texts, captionWarnings(offer, texts, slides?.slides.length ?? null, language as Language)), 200);
       }
       throw new StepError(step === "slides"
         ? "The slides are edited in the editor; open the carousel's design."

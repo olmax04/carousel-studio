@@ -1,13 +1,15 @@
 // Quality gates run on every built carousel. They only warn, never block.
 
-import type { TextField } from "./generator.js";
+import bannedPhrases from "../../../skills/anti-slop-editor/banned-phrases.json";
+import type { Language, TextField } from "./generator.js";
 
 export type Warning =
   | { code: "number_not_in_offer"; field: TextField; value: string }
   | { code: "text_too_long"; field: TextField; length: number; limit: number }
   | { code: "outside_safe_zone"; page: number; layerId: string }
   | { code: "photos_dropped"; count: number }
-  | { code: "alt_texts_mismatch"; expected: number; actual: number };
+  | { code: "alt_texts_mismatch"; expected: number; actual: number }
+  | { code: "banned_phrase"; field: string; phrase: string };
 
 /** The offer numbers a text may quote. */
 export interface NumberFacts {
@@ -93,5 +95,21 @@ export function safeZoneWarnings(pages: { objects: Record<string, unknown>[] }[]
       }
     }
   });
+  return warnings;
+}
+
+/** Stock phrases per language, shared with the anti-slop-editor skill. */
+export const BANNED_PHRASES: Record<Language, string[]> = bannedPhrases;
+
+/** A `banned_phrase` warning for every stock phrase (skills/anti-slop-editor/banned-phrases.json) found in a text. */
+export function slopWarnings(language: Language, texts: Record<string, string | string[] | undefined>): Warning[] {
+  const phrases = BANNED_PHRASES[language] ?? [];
+  const warnings: Warning[] = [];
+  for (const [field, value] of Object.entries(texts)) {
+    const text = (Array.isArray(value) ? value.join("\n") : value ?? "").toLocaleLowerCase(language);
+    for (const phrase of phrases) {
+      if (text.includes(phrase.toLocaleLowerCase(language))) warnings.push({ code: "banned_phrase", field, phrase });
+    }
+  }
   return warnings;
 }

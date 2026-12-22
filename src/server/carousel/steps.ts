@@ -265,6 +265,10 @@ export function invalidateAfter(tx: SyncDatabase, offerId: string, step: Step, l
     if (language && row.language && row.language !== language) continue;
     if (row.status === "generating") {
       tx.run("UPDATE offer_steps SET revision = revision + 1 WHERE offer_id = ? AND step = ? AND language = ?", [offerId, row.step, row.language]);
+    } else if (OFFER_STEPS.includes(row.step) && row.status !== "approved") {
+      // Object and design are the offer's own fields, not made from earlier steps:
+      // only an approval is taken back, a step nobody approved yet stays as it is.
+      continue;
     } else if (hasResult(row) && row.status !== "empty") {
       tx.run(
         `UPDATE offer_steps SET status = 'stale', approved_at = NULL, revision = revision + 1, updated_at = datetime('now')
