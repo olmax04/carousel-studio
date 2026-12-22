@@ -54,7 +54,9 @@ export interface StepView<T = unknown> {
 
 export const SLIDE_FIELDS = ["headline", "subline", "price", "cta_title", "cta_button"] as const;
 export type SlideField = (typeof SLIDE_FIELDS)[number];
-export type SlideTexts = Record<SlideField, string>;
+/** Optional texts only some themes show: up to three features, one per line; a few words about the place. */
+export type ExtraText = "highlights" | "place" | "region";
+export type SlideTexts = Record<SlideField, string> & Partial<Record<ExtraText, string>>;
 
 /** Character limits the texts are written to (src/server/carousel/quality.ts). */
 export const TEXT_LIMITS: Record<SlideField | "caption", number> = {

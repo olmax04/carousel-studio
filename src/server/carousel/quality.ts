@@ -1,11 +1,11 @@
 // Quality gates run on every built carousel. They only warn, never block.
 
 import bannedPhrases from "../../../skills/anti-slop-editor/banned-phrases.json";
-import type { Language, TextField } from "./generator.js";
+import type { ExtraText, Language, TextField } from "./generator.js";
 
 export type Warning =
-  | { code: "number_not_in_offer"; field: TextField; value: string }
-  | { code: "text_too_long"; field: TextField; length: number; limit: number }
+  | { code: "number_not_in_offer"; field: CheckedField; value: string }
+  | { code: "text_too_long"; field: CheckedField; length: number; limit: number }
   | { code: "outside_safe_zone"; page: number; layerId: string }
   | { code: "photos_dropped"; count: number }
   | { code: "alt_texts_mismatch"; expected: number; actual: number }
@@ -23,9 +23,11 @@ export interface NumberFacts {
   description?: string;
 }
 
-export type Texts = Partial<Record<TextField, string>>;
+/** Every text that is checked; the extra ones belong to the step-by-step flow only. */
+type CheckedField = TextField | ExtraText;
+export type Texts = Partial<Record<CheckedField, string>>;
 
-const TEXT_FIELDS: TextField[] = ["headline", "subline", "price", "cta_title", "cta_button", "caption"];
+const TEXT_FIELDS: CheckedField[] = ["headline", "subline", "price", "cta_title", "cta_button", "highlights", "place", "region", "caption"];
 
 /** Character limits the generator is asked to keep, sized for the Estate theme. */
 export const TEXT_LIMITS: Record<TextField, number> = {
@@ -78,7 +80,7 @@ export function numberWarnings(offer: NumberFacts, texts: Texts): Warning[] {
 }
 
 /** A `text_too_long` warning for every text longer than its field's limit. */
-export function lengthWarnings(texts: Texts, limits: Partial<Record<TextField, number>>): Warning[] {
+export function lengthWarnings(texts: Texts, limits: Partial<Record<CheckedField, number>>): Warning[] {
   const warnings: Warning[] = [];
   for (const field of TEXT_FIELDS) {
     const text = texts[field];

@@ -7,7 +7,8 @@ import { createHash } from "node:crypto";
 import type { Database } from "../db.js";
 import { rocsThemes } from "./rocs-themes.js";
 import { sceneThemes } from "./scene-themes.js";
-import { themeFields } from "./generations.js";
+import { extraTexts, themeFields } from "./generations.js";
+import type { ExtraText } from "./generator.js";
 import { partsOf, themeRequirements } from "./scenes.js";
 import { H, SAMPLE, W, frame, photo, shade, standing, text } from "./theme-parts.js";
 import { vidoroThemes } from "./vidoro-themes.js";
@@ -26,6 +27,13 @@ export const roleOf = (title: string): Role | null => {
  */
 export const isFacts = (title: string) => title.trim().toLowerCase() === "facts";
 export const isDetails = (title: string) => title.trim().toLowerCase() === "details";
+/** "Cover sky" and "CTA sky" stand in for the cover and the cta page when the top of their photo is clear enough to carry the title. */
+export const skyOf = (title: string): "cover" | "cta" | null => {
+  const role = /^(cover|cta) sky$/.exec(title.trim().toLowerCase())?.[1];
+  return role ? (role as "cover" | "cta") : null;
+};
+/** Pages of no role that every carousel gets, unlike the stand-ins above. */
+export const isExtra = (title: string) => roleOf(title) === null && skyOf(title) === null;
 
 export interface Theme {
   id: string;
@@ -37,6 +45,8 @@ export interface Theme {
   requirements: string[];
   /** Whether it needs a generated scene (GET /api/offers/{id}/scene). */
   scene: boolean;
+  /** Texts it shows beyond the ones every theme has. */
+  extra_texts: ExtraText[];
 }
 
 /** Whether an offer may name the design as its theme. */
@@ -55,7 +65,7 @@ export async function listThemes(db: Database): Promise<Theme[]> {
     const roles = ROLES.filter((role) => pages.some((page) => roleOf(page.title) === role));
     if (!roles.includes("cover")) continue;
     const fields = themeFields(pages);
-    themes.push({ ...design, roles, requirements: themeRequirements(fields), scene: partsOf(fields).length > 0 });
+    themes.push({ ...design, roles, requirements: themeRequirements(fields), scene: partsOf(fields).length > 0, extra_texts: extraTexts(fields) });
   }
   return themes;
 }

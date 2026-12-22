@@ -47,7 +47,7 @@ Photos
 
 Texts, for every requested language
 - Write natively in each language; do not translate word for word. Keep the agency's tone: factual, warm, no hype, no emoji in slide texts.
-- Use only facts from the offer. Never invent a number: every number you write must be the price, the area, the room count or the floor exactly as given.
+- Use only facts from the offer. Never invent a number: every number you write must be the price, the area, the room count or the floor exactly as given. When rooms_unit is "bedrooms", rooms counts bedrooms: call them bedrooms, and never make a flat type ("2-izbový") from it.
 - headline: the property in a few words (for example the type and its best feature).
 - subline: a compact meta line in CAPITAL LETTERS joined with " · ": deal type, location, area, rooms.
 - price: the price with its currency, thousands separated by a space (for example "€250 000"); for rent add the period.

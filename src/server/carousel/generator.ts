@@ -12,6 +12,8 @@ export interface OfferFacts {
   currency: string;
   area_m2: number | null;
   rooms: number | null;
+  /** What `rooms` counts; plain rooms when left out. */
+  rooms_unit?: "rooms" | "bedrooms";
   floor: string | null;
   features: string[];
   description: string;
@@ -98,7 +100,17 @@ export interface PhotoPrefs {
 
 export const SLIDE_FIELDS = ["headline", "subline", "price", "cta_title", "cta_button"] as const;
 export type SlideField = (typeof SLIDE_FIELDS)[number];
-export type SlideTexts = Record<SlideField, string>;
+/**
+ * Texts only some themes show, by a field of the same name; any may be empty.
+ * highlights: up to three selling points, one per line. region: a sentence or two about the place.
+ * place: the offer's location as the slide's language writes it; the offer's own spelling stands in for an empty one.
+ */
+export const EXTRA_TEXTS = ["highlights", "place", "region"] as const;
+export type ExtraText = (typeof EXTRA_TEXTS)[number];
+export type SlideTexts = Record<SlideField, string> & Partial<Record<ExtraText, string>>;
+/** The texts that can be rewritten on their own. */
+export const REWRITABLE_TEXTS = [...SLIDE_FIELDS, ...EXTRA_TEXTS] as const;
+export type RewritableText = (typeof REWRITABLE_TEXTS)[number];
 
 export const CAPTION_FIELDS = ["caption", "hashtags", "alt_texts"] as const;
 export type CaptionField = (typeof CAPTION_FIELDS)[number];
@@ -128,12 +140,20 @@ export interface TextsStepInput {
   language: Language;
   plan: PhotoPlan;
   limits: Record<SlideField, number>;
+  /** The theme shows the facts on a slide of their own: the subline is a phrase about the property, not a line of facts. */
+  tagline?: boolean;
+  /** The theme lists the property's strongest features: how many lines, and how long each may be. */
+  highlights?: { max: number; length: number };
+  /** The theme describes the place: how long the text may be. */
+  region?: { length: number };
+  /** The theme names the place: write it the way the slide's language does. */
+  place?: boolean;
   /** The brand kit's name, which selects the brand voice; null without a kit. */
   brand: string | null;
   notes: string;
   /** The texts as they are now; with `field`, only that field is rewritten. */
   current?: SlideTexts;
-  field?: SlideField;
+  field?: RewritableText;
   problems?: string[];
 }
 

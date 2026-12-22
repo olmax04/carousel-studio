@@ -8,7 +8,7 @@ import type { RenderPage } from "../render-design.js";
 import type { Storage } from "../storage/index.js";
 import { getUpload } from "../uploads.js";
 import { contentDisposition, exportCarousel, exportOffer, ExportError } from "./export.js";
-import type { CarouselGenerator, Language } from "./generator.js";
+import { EXTRA_TEXTS, type CarouselGenerator, type Language } from "./generator.js";
 import { themeFields, MAX_PHOTOS, loadTheme, startGeneration, type GenerationRow, type Offer } from "./generations.js";
 import { isTemplateDesign, listThemes } from "./themes.js";
 import type { StepGenerator } from "./generator.js";
@@ -55,6 +55,7 @@ export const OfferBodySchema = z.object({
   currency: z.string().regex(/^[A-Z]{3}$/).default("EUR"),
   area_m2: z.number().positive().nullable().default(null),
   rooms: z.number().int().nonnegative().nullable().default(null),
+  rooms_unit: z.enum(["rooms", "bedrooms"]).default("rooms").describe("What rooms counts; VIDORO gives bedrooms"),
   floor: z.string().max(40).nullable().default(null),
   features: z.array(z.string().max(120)).max(40).default([]),
   description: z.string().max(5000).default(""),
@@ -110,6 +111,7 @@ const ThemeSchema = z.object({
   roles: z.array(z.enum(["cover", "gallery", "cta"])),
   requirements: z.array(z.string()).describe("What the theme asks of the offer, in words"),
   scene: z.boolean().describe("Needs a generated scene: POST /api/offers/{id}/scene"),
+  extra_texts: z.array(z.enum(EXTRA_TEXTS)).describe("Optional slide texts it shows: highlights (up to three features, one per line), place (the location as the language writes it), region (about the place)"),
 });
 
 export type OfferRow = Omit<Offer, "features" | "photos" | "languages" | "seamless"> & {
@@ -138,10 +140,10 @@ export const THEME_NOT_TEMPLATE = "theme_design_id: the theme must be a template
 export async function insertOffer(db: Database, input: z.input<typeof OfferBodySchema>) {
   const body = OfferBodySchema.parse(input);
   const row = await db.get<OfferRow>(
-    `INSERT INTO offers (kind, title, location, price, currency, area_m2, rooms, floor, features, description, cta, contact, photos, languages,
+    `INSERT INTO offers (kind, title, location, price, currency, area_m2, rooms, rooms_unit, floor, features, description, cta, contact, photos, languages,
        theme_design_id, brand_kit_id, format, seamless, notes)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *`,
-    [body.kind, body.title, body.location, body.price, body.currency, body.area_m2, body.rooms, body.floor, JSON.stringify(body.features),
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *`,
+    [body.kind, body.title, body.location, body.price, body.currency, body.area_m2, body.rooms, body.rooms_unit, body.floor, JSON.stringify(body.features),
       body.description, body.cta, body.contact, JSON.stringify(body.photos), JSON.stringify(body.languages), body.theme_design_id, body.brand_kit_id,
       body.format, body.seamless, body.notes],
   );
@@ -242,10 +244,10 @@ export function mountCarouselRoutes(app: OpenAPIHono, { db, storage, generator, 
     if (invalid) return c.json({ error: invalid }, 400);
     const next = { ...existing, ...Object.fromEntries(Object.entries(body).filter(([, value]) => value !== undefined)) };
     const row = await get<OfferRow>(
-      `UPDATE offers SET kind = ?, title = ?, location = ?, price = ?, currency = ?, area_m2 = ?, rooms = ?, floor = ?, features = ?, description = ?,
+      `UPDATE offers SET kind = ?, title = ?, location = ?, price = ?, currency = ?, area_m2 = ?, rooms = ?, rooms_unit = ?, floor = ?, features = ?, description = ?,
        cta = ?, contact = ?, photos = ?, languages = ?, theme_design_id = ?, brand_kit_id = ?, format = ?, seamless = ?, notes = ?,
        updated_at = datetime('now') WHERE id = ? RETURNING *`,
-      [next.kind, next.title, next.location, next.price, next.currency, next.area_m2, next.rooms, next.floor, JSON.stringify(next.features),
+      [next.kind, next.title, next.location, next.price, next.currency, next.area_m2, next.rooms, next.rooms_unit, next.floor, JSON.stringify(next.features),
         next.description, next.cta, next.contact, JSON.stringify(next.photos), JSON.stringify(next.languages), next.theme_design_id, next.brand_kit_id,
         next.format, next.seamless, next.notes, id],
     );

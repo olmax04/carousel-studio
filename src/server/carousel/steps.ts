@@ -79,7 +79,8 @@ export const PhotosDataSchema = z.object({
   prefs: PhotoPrefsSchema.default({ cover: null, excluded: [] }),
 });
 
-export const SlideTextsSchema = z.object(Object.fromEntries(SLIDE_FIELDS.map((field) => [field, z.string().max(300)])) as Record<(typeof SLIDE_FIELDS)[number], z.ZodString>);
+export const SlideTextsSchema = z.object(Object.fromEntries(SLIDE_FIELDS.map((field) => [field, z.string().max(300)])) as Record<(typeof SLIDE_FIELDS)[number], z.ZodString>)
+  .extend({ highlights: z.string().max(300).optional(), place: z.string().max(300).optional(), region: z.string().max(300).optional() });
 
 export const CaptionTextsSchema = z.object({
   caption: z.string().max(2200),
@@ -300,7 +301,7 @@ export function touch(tx: SyncDatabase, offerId: string, step: Step, language: s
 }
 
 /** The groups of offer fields: object fields belong to the object step, the rest to design. */
-const OBJECT_FIELDS = ["kind", "title", "location", "price", "currency", "area_m2", "rooms", "floor", "features", "description", "cta", "contact", "photos"] as const;
+const OBJECT_FIELDS = ["kind", "title", "location", "price", "currency", "area_m2", "rooms", "rooms_unit", "floor", "features", "description", "cta", "contact", "photos"] as const;
 const DESIGN_FIELDS = ["languages", "theme_design_id", "brand_kit_id", "format", "seamless", "notes"] as const;
 
 /** After an offer's fields changed: unapproves the object or design step they belong to. */

@@ -7,7 +7,7 @@ import type { Database } from "../db.js";
 import type { Storage } from "../storage/index.js";
 import { getUpload } from "../uploads.js";
 import {
-  CAPTION_FIELDS, SLIDE_FIELDS, type CaptionField, type Language, type CaptionTexts, type SlideField, type SlideTexts, type StepGenerator,
+  CAPTION_FIELDS, REWRITABLE_TEXTS, SLIDE_FIELDS, type CaptionField, type Language, type CaptionTexts, type RewritableText, type SlideTexts, type StepGenerator,
 } from "./generator.js";
 import { MAX_PHOTOS, loadTheme, type Offer } from "./generations.js";
 import { toOffer, type OfferRow } from "./routes.js";
@@ -58,7 +58,7 @@ const stepErrors = {
 
 const GenerateBody = z.object({
   prefs: PhotoPrefsSchema.optional().describe("photos: a pinned cover and photos to leave out"),
-  field: z.enum([...SLIDE_FIELDS, ...CAPTION_FIELDS]).optional().describe("texts or caption: rewrite only this field"),
+  field: z.enum([...REWRITABLE_TEXTS, ...CAPTION_FIELDS]).optional().describe("texts or caption: rewrite only this field"),
 }).default({});
 
 export function mountStepRoutes(app: OpenAPIHono, { db, storage, generator, model }: StepRouteDeps) {
@@ -227,8 +227,8 @@ export function mountStepRoutes(app: OpenAPIHono, { db, storage, generator, mode
       let options: RunOptions;
       if (step === "photos") options = { step, prefs: body.prefs };
       else if (step === "texts") {
-        if (field && !(SLIDE_FIELDS as readonly string[]).includes(field)) throw new StepError(`field: ${field} is not a slide text.`, 400);
-        options = { step, field: field as SlideField | undefined };
+        if (field && !(REWRITABLE_TEXTS as readonly string[]).includes(field)) throw new StepError(`field: ${field} is not a slide text.`, 400);
+        options = { step, field: field as RewritableText | undefined };
       } else {
         if (field && !(CAPTION_FIELDS as readonly string[]).includes(field)) throw new StepError(`field: ${field} is not part of the caption.`, 400);
         options = { step, field: field as CaptionField | undefined };

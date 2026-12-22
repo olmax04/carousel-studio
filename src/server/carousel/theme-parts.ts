@@ -4,7 +4,7 @@
 export const W = 1080;
 export const H = 1350;
 
-export interface Frame { left: number; top: number; width: number; height: number; originY?: "bottom" }
+export interface Frame { left: number; top: number; width: number; height: number; originY?: "bottom" | "center" }
 
 export const frame = (left: number, top: number, width: number, height: number): Frame => ({ left, top, width, height });
 /** A text frame that stands on `bottom` and grows upwards, so a one-line title leaves no hole under it. */

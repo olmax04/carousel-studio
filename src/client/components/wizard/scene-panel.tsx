@@ -7,6 +7,7 @@ import type { Theme } from "./offer-wizard";
 interface SceneView {
   needed: boolean;
   uses_ai: boolean;
+  note: string | null;
   status: "none" | "generating" | "ready" | "stale" | "failed";
   requirements: { text: string; ok: boolean | null }[];
   parts: Record<string, string>;
@@ -78,7 +79,7 @@ export function ScenePanel({ theme, scene, saved, busy, save }: {
   const generating = status === "generating";
   const make = async () => { if (await save()) await scene.make(); };
   // Layers of one frame are shown as one picture.
-  const layers = ["scene_photo", "scene_cutout", "scene_digits"].flatMap((part) => (view?.parts[part] ? [view.parts[part]] : []));
+  const layers = ["scene_cutout", "scene_poster", "scene_digits"].flatMap((part) => (view?.parts[part] ? [view.parts[part]] : []));
 
   return (
     <div class="rounded-md border border-border p-4 flex flex-col gap-3 mt-3">
@@ -99,7 +100,7 @@ export function ScenePanel({ theme, scene, saved, busy, save }: {
           <p class="text-body-sm text-muted m-0">
             {view && !view.uses_ai
               ? "Обложка собирается из ваших фото, без нейросети."
-              : "Нейросеть дорисовывает небо и отделяет от него дом. Сам дом остаётся таким, как на фото."}
+              : "Нейросеть отделяет дом от фона, а если над ним мало места, продлевает небо. Сам дом остаётся таким, как на фото."}
           </p>
           {layers.length > 0 && (
             <div class={`flex flex-wrap gap-3 ${status === "ready" ? "" : "opacity-50"}`}>
@@ -112,6 +113,7 @@ export function ScenePanel({ theme, scene, saved, busy, save }: {
               Сцена создаётся. Это может занять несколько минут.
             </p>
           )}
+          {view?.note && <p class="text-body-sm text-warning m-0" role="status">{view.note}</p>}
           {status === "stale" && <p class="text-body-sm text-warning m-0" role="status">Сцена устарела: изменились тема, фото или площадь.</p>}
           {(scene.problem ?? view?.error) && <p class="text-body-sm text-danger m-0" role="alert">{scene.problem ?? view?.error}</p>}
           <div>

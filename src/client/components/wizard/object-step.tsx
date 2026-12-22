@@ -12,7 +12,7 @@ import { StepBar, StepNotices, useStepCalls } from "./step-ui";
 
 const CURRENCIES = ["EUR", "CZK", "PLN", "USD"];
 const OBJECT_FIELDS: readonly OfferField[] = [
-  "kind", "title", "location", "price", "currency", "area_m2", "rooms", "floor", "features", "description", "cta", "contact", "photos",
+  "kind", "title", "location", "price", "currency", "area_m2", "rooms", "rooms_unit", "floor", "features", "description", "cta", "contact", "photos",
 ];
 
 type ObjectStepProps = {
@@ -116,15 +116,26 @@ export function ObjectStep(props: ObjectStepProps) {
                 </select>
               </FieldRow>
             </div>
-            <div class="grid grid-cols-3 gap-2">
+            <div class="grid grid-cols-2 gap-2">
               <FieldRow field="area_m2" label="Площадь, м²" error={errors.area_m2}>
                 <input class="field tabular-nums" inputMode="decimal" placeholder="85,5" {...bind("area_m2")} />
               </FieldRow>
-              <FieldRow field="rooms" label="Комнат" error={errors.rooms}>
-                <input class="field tabular-nums" inputMode="numeric" placeholder="3" {...bind("rooms")} />
-              </FieldRow>
               <FieldRow field="floor" label="Этаж" error={errors.floor}>
                 <input class="field" maxLength={40} placeholder="4/7" {...bind("floor")} />
+              </FieldRow>
+              <FieldRow field="rooms" label="Комнаты или спальни" error={errors.rooms}>
+                <input class="field tabular-nums" inputMode="numeric" placeholder="3" {...bind("rooms")} />
+              </FieldRow>
+              <FieldRow field="rooms_unit" label="Что считаем" error={errors.rooms_unit}>
+                <select
+                  class="field cursor-pointer"
+                  id={inputId("rooms_unit")}
+                  value={form.rooms_unit}
+                  onChange={(e) => set("rooms_unit", (e.target as HTMLSelectElement).value as "rooms" | "bedrooms")}
+                >
+                  <option value="rooms">Комнаты</option>
+                  <option value="bedrooms">Спальни</option>
+                </select>
               </FieldRow>
             </div>
           </Section>

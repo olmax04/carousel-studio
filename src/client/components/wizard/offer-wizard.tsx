@@ -4,7 +4,7 @@ import { useOfferSteps } from "../../hooks/use-offer-steps";
 import type { BrandKit } from "../../types";
 import type { Language, Offer } from "../../lib/offer-form";
 import { stepLanguage, stepPath } from "../../lib/routes";
-import { firstPending, findStep, screenLanguage, STEP_LABELS, type ServerStep, type StepView, type WizardStep } from "../../lib/wizard-steps";
+import { firstPending, findStep, screenLanguage, STEP_LABELS, type ExtraText, type ServerStep, type StepView, type WizardStep } from "../../lib/wizard-steps";
 import { ScreenHeader } from "../screen-header";
 import { CaptionStep } from "./caption-step";
 import { DesignStep } from "./design-step";
@@ -24,6 +24,8 @@ export interface Theme {
   requirements: string[];
   /** Its cover is built around a generated scene. */
   scene: boolean;
+  /** Optional texts it shows beyond the ones every theme has. */
+  extra_texts: ExtraText[];
 }
 
 /** What every step screen gets. */

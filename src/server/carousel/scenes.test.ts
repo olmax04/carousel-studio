@@ -10,8 +10,9 @@ import { createLocalStorage } from "../storage/local";
 import { buildCarousel } from "./generations";
 import type { StepGenerator } from "./generator";
 import type { EditRequest, ImageEditor } from "./image-editor";
-import { CLEAR_SKY, SCENE, buildDigits, buildSkyScene, matteOf } from "./scene-image";
+import { CUTOUT, GROUNDS, SCENE, buildDigits, buildPoster, groundOf, wordLine, buildCutout, matteOf } from "./scene-image";
 import { factTexts, fitValue, standBehind } from "./scene-texts";
+import { highlightProblems, regionProblems, taglineProblems } from "./step-runs";
 import { BEHIND_ID, CREAM_ID, NUMBERS_ID, SEARCH_ID, SKYLINE_ID } from "./scene-themes";
 import { seedThemes } from "./themes";
 
@@ -55,26 +56,21 @@ function fakeEditor(change: { matte?: (image: Buffer) => Promise<Buffer>; gate?:
   return { editor, calls };
 }
 
-test("a sky scene keeps the photo's own property and takes only the sky from the model", async () => {
+test("a cutout keeps the house and leaves its sky out", async () => {
   const { editor, calls } = fakeEditor();
-  const scene = await buildSkyScene(editor, await facade());
-  assert.equal(calls.length, 2, "one request for the sky, one for the matte");
-  near(await pixel(scene.photo, 540, 1000), HOUSE, "the house is the photo's, not the red one the model returned");
-  near(await pixel(scene.photo, 540, 100), SKY, "the sky above is the model's");
-  // 1500 × 1000 at 1080 px is 720 high, so it starts at 630 and its roof at 630 + 288.
-  assert.ok(Math.abs(scene.skyline - 918) <= 2, `skyline ${scene.skyline}`);
-  assert.equal((await pixel(scene.subject, 540, 300))[3], 0, "sky is transparent");
-  assert.equal((await pixel(scene.subject, 540, 1000))[3], 255, "the house is opaque");
+  const cutout = await buildCutout(editor, await facade());
+  assert.equal(calls.length, 1);
+  assert.equal((await pixel(cutout, 540, 100))[3], 0, "sky is transparent");
+  assert.equal((await pixel(cutout, 540, 600))[3], 255, "the house is opaque");
 });
 
 test("a cover without sky, with a cut-off roof or without a house is refused, naming what to change", async () => {
   const { editor } = fakeEditor();
-  await assert.rejects(buildSkyScene(editor, await facade(0)), /неба нет или крыша обрезана/);
-  await assert.rejects(buildSkyScene(editor, await sharp({ create: { width: 1500, height: 1000, channels: 3, background: SKY } }).png().toBuffer()), /не найден дом/);
+  await assert.rejects(buildCutout(editor, await facade(0)), /неба нет или крыша обрезана/);
+  await assert.rejects(buildCutout(editor, await sharp({ create: { width: 1500, height: 1000, channels: 3, background: SKY } }).png().toBuffer()), /не найден дом/);
   const tall = await sharp({ create: { width: 1080, height: 1350, channels: 3, background: SKY } })
-    .composite([{ input: { create: { width: 900, height: 1350 - 200, channels: 3, background: HOUSE } }, left: 90, top: 200 }]).png().toBuffer();
-  assert.ok(200 < CLEAR_SKY);
-  await assert.rejects(buildSkyScene(editor, tall), /мало неба/);
+    .composite([{ input: { create: { width: 900, height: 1350 - 30, channels: 3, background: HOUSE } }, left: 90, top: 30 }]).png().toBuffer();
+  await assert.rejects(buildCutout(editor, tall), /мало неба/);
 });
 
 test("a grey or misshapen answer is not used, and sky inside the building stays opaque", async () => {
@@ -101,11 +97,80 @@ test("every digit is drawn as a window that runs down to the bottom", async () =
   }
 });
 
-test("the big word stands on the skyline and is kept clear of the headline", () => {
+test("a digit looks into a photo it can be read in, a dark one only when there is no other", async () => {
+  const flat = (value: number) => sharp({ create: { width: 600, height: 900, channels: 3, background: { r: value, g: value, b: value } } }).png().toBuffer();
+  const [dark, light] = await Promise.all([flat(20), flat(200)]);
+  const columnsOf = async (photos: Buffer[]) => {
+    const { data, info } = await sharp(await buildDigits("11", photos)).raw().toBuffer({ resolveWithObject: true });
+    return [300, 620].map((x) => data[(700 * info.width + x) * 4]);
+  };
+  const [first, second] = await columnsOf([dark, light, light]);
+  assert.ok(first > 150 && second > 150, `${first} ${second}`);
+  const mixed = await columnsOf([dark, light]);
+  assert.ok(mixed[0] > 150 && mixed[1] < 60, `${mixed}`);
+});
+
+test("rooms from VIDORO are bedrooms on the slides, and none given are left out", () => {
+  const offer = { kind: "sale" as const, title: "T", location: "Pernera", price: null, currency: "EUR", area_m2: null, rooms: 2, rooms_unit: "bedrooms" as const, floor: null, features: [], description: "", cta: "", contact: "" };
+  assert.deepEqual((["sk", "ru", "pl", "en"] as const).map((language) => factTexts(offer, language, "").fact_1_label), ["spálne", "спальни", "sypialnie", "bedrooms"]);
+  assert.equal(factTexts({ ...offer, rooms: 5 }, "sk", "").fact_1_label, "spální");
+  assert.equal(factTexts(offer, "ru", "").search_hint_1, "Pernera, 2\u00a0спальни");
+  assert.equal(factTexts({ ...offer, rooms: 0 }, "sk", "").fact_1_value, "");
+});
+
+test("the big word's line is just behind the roof, and trees at the sides push it up", () => {
+  const { width, height } = CUTOUT;
+  const matte = (treeTop: number) => {
+    const m = Buffer.alloc(width * height);
+    for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) if (y > 700 || (y > 400 && x > 250 && x < 830) || (y > treeTop && x < 230)) m[y * width + x] = 255;
+    return m;
+  };
+  const open = wordLine(matte(700), CUTOUT);
+  assert.ok(open > 400 && open < 460, `${open}`);
+  const trees = wordLine(matte(200), CUTOUT);
+  assert.ok(trees > 200 && trees < 320, `${trees}`);
+});
+
+test("a poster keeps the photo's own sky, lays only the building over it and lets the model continue a sky that is too short", async () => {
+  const onlyHouse = async (image: Buffer) => {
+    const { data, info } = await sharp(image).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+    const matte = Buffer.alloc(info.width * info.height);
+    for (let i = 0; i < matte.length; i++) matte[i] = data[i * 3] > 150 ? 255 : 0;
+    return sharp(matte, { raw: { width: info.width, height: info.height, channels: 1 } }).png().toBuffer();
+  };
+  const { editor, calls } = fakeEditor({ matte: onlyHouse });
+  const poster = await buildPoster(editor, await facade(400));
+  assert.equal(calls.length, 1, "nothing is painted");
+  assert.equal(poster.look.painted, false);
+  assert.equal((await pixel(poster.object, 20, 1300))[3], 0, "the lawn stays under the word");
+  const x = 540;
+  assert.equal((await pixel(poster.object, x, poster.look.line + 60))[3], 255);
+  near(await pixel(poster.object, x, poster.look.line + 60).then((p) => p.slice(0, 3)), HOUSE, "the house is the photo's");
+  assert.equal(poster.look.ground, GROUNDS.day);
+
+  const low = await buildPoster(editor, await facade(60));
+  assert.equal(calls.length, 3, "one more request, for the sky");
+  assert.equal(low.look.painted, true);
+  near((await pixel(low.object, x, 900)).slice(0, 3), HOUSE, "not the red house the model returned");
+  near(await pixel(low.photo, x, 900), HOUSE, "not in the photo either");
+  assert.ok(low.look.line >= 350, `${low.look.line}`);
+  await assert.rejects(buildPoster(editor, await facade(0)), /обрезана/);
+  await assert.rejects(buildPoster(fakeEditor({ matte: (image) => sharp(image).linear(0, 0).png().toBuffer() }).editor, await facade()), /не найден дом/);
+});
+
+test("the ground follows the light of the sky the matte takes away", async () => {
+  const flat = (r: number, g: number, b: number) => sharp({ create: { width: 20, height: 20, channels: 3, background: { r, g, b } } }).png().toBuffer();
+  const matte = Buffer.alloc(400);
+  assert.equal(await groundOf(await flat(120, 170, 220), matte), GROUNDS.day);
+  assert.equal(await groundOf(await flat(240, 180, 130), matte), GROUNDS.warm);
+  assert.equal(await groundOf(await flat(20, 30, 70), matte), GROUNDS.night);
+});
+
+test("the big word stands on its line and is kept clear of the headline", () => {
   const box = { width: 920, lineHeight: 0.84, top: 0 };
-  for (const [word, skyline] of [["NA\nPREDAJ", 630], ["ПРОДАЖА", 900], ["NA\nSPRZEDAŻ", CLEAR_SKY]] as const) {
+  for (const [word, skyline] of [["NA\nPREDAJ", 630], ["ПРОДАЖА", 900], ["NA\nSPRZEDAŻ", 500]] as const) {
     const placed = standBehind(box, word, skyline) as typeof box & { fontSize: number };
-    assert.ok(placed.top > skyline, "its last line reaches behind the roof");
+    assert.equal(placed.top, Math.round(skyline + 0.25 * placed.fontSize), "its letters stand on the line");
     assert.ok(placed.fontSize >= 90 && placed.fontSize <= 260, `${word}: ${placed.fontSize}`);
   }
 });
@@ -113,7 +178,7 @@ test("the big word stands on the skyline and is kept clear of the headline", () 
 test("a fact the offer lacks gives an empty text, and the hints close up", () => {
   const offer = { kind: "sale" as const, title: "T", location: "Pernera", price: 485000, currency: "EUR", area_m2: null, rooms: 4, floor: null, features: [], description: "", cta: "", contact: "" };
   const texts = factTexts(offer, "ru", "485 000 €");
-  assert.deepEqual([texts.search_hint_1, texts.search_hint_2, texts.search_hint_3], ["Pernera, комнат: 4", "Pernera, 485 000 €", ""]);
+  assert.deepEqual([texts.search_hint_1, texts.search_hint_2, texts.search_hint_3], ["Pernera, 4\u00a0комнаты", "Pernera, 485 000 €", ""]);
   assert.equal(factTexts({ ...offer, location: "" }, "en", "").search_query, "");
 });
 
@@ -138,7 +203,7 @@ test("a long value is set smaller to stay in its box, a short one keeps its size
 test("facts and details are left out when there is nothing to show, later pairs stay in the gallery, other pages are copied", () => {
   const page = (title: string, ...fieldNames: string[]) => ({ title, canvas_json: JSON.stringify({ objects: fieldNames.map((fieldName) => fieldName.endsWith("photo")
     ? { type: "Image", fieldName, src: "x", width: 100, height: 100 } : { type: "Textbox", fieldName, text: "sample", left: 100, width: 100 }) }) });
-  const theme = { width: 1080, height: 1350, pages: [page("Cover", "headline"), page("Facts", "fact_1_value", "price"), page("Our office", "headline"),
+  const theme = { width: 1080, height: 1350, pages: [page("Cover", "headline"), page("Facts", "fact_1_value", "price", "right_photo"), page("Our office", "headline"),
     page("Details", "left_photo", "right_photo"), page("Gallery", "left_photo", "right_photo"), page("CTA", "cta_title")] };
   const offer = { kind: "sale" as const, title: "T", location: "", price: null, currency: "EUR", area_m2: 85, rooms: null, floor: null, features: [], description: "", cta: "", contact: "" };
   const photos = Array.from({ length: 5 }, (_, i) => ({ url: `/api/uploads/${i}`, width: 100, height: 100 }));
@@ -149,7 +214,82 @@ test("facts and details are left out when there is nothing to show, later pairs 
   assert.equal(full.pages[2].canvas_json, theme.pages[2].canvas_json);
   const sources = (index: number) => JSON.parse(full.pages[index].canvas_json).objects.map((object: { src: string }) => object.src);
   assert.deepEqual([sources(3), sources(4)], [["/api/uploads/1", "/api/uploads/2"], ["/api/uploads/3", "/api/uploads/4"]]);
+  const factsPhoto = (pairs: [number, number][]) => JSON.parse(build(pairs, 85).pages[1].canvas_json).objects[2].src;
+  assert.equal(factsPhoto([[1, 2], [3, 4]]), "/api/uploads/2", "the facts share the details' pair");
+  assert.equal(factsPhoto([]), "/api/uploads/0", "without a pair the cover stands in");
   assert.deepEqual(build([], null).kinds, ["cover", "Our office", "cta"]);
+});
+
+test("a title goes into the photo's sky only when there is room, and a layout without a text stands in for an empty one", () => {
+  const page = (title: string, ...objects: object[]) => ({ title, canvas_json: JSON.stringify({ objects }) });
+  const box = (layerId: string, fieldName?: string) => ({ type: "Textbox", layerId, fieldName, text: "sample", left: 100, width: 100 });
+  const theme = { width: 1080, height: 1350, pages: [page("Cover", box("low"), box("place", "location")), page("Cover sky", { type: "Rect", layerId: "sky-shade", opacity: 0.35 }, box("place", "location")),
+    page("Details", box("region-back-1"), box("region-else-1"), box("region", "region")), page("CTA", box("low")), page("CTA sky", box("high"))] };
+  const offer = { kind: "sale" as const, title: "T", location: "Larnaca", price: null, currency: "EUR", area_m2: 85, rooms: null, floor: null, features: [], description: "", cta: "", contact: "" };
+  const photos = Array.from({ length: 3 }, (_, i) => ({ url: `/api/uploads/${i}`, width: 100, height: 100 }));
+  const build = (texts: object, tones: object) => {
+    const built = buildCarousel(theme, offer, "sk", { cover: 0, pairs: [[1, 2]], cta_photo: null, dropped: [] }, { ...TEXTS, ...texts }, photos, null, null, tones);
+    assert.deepEqual(built.kinds, ["cover", "Details", "cta"]);
+    return built.pages.map((built) => JSON.parse(built.canvas_json).objects as { layerId: string; text?: string; opacity?: number }[]);
+  };
+  const [cover, details, cta] = build({ place: "Larnaka", region: "Mesto pri mori." }, { cover: { calm: 600, shade: 0.1 }, cta: { calm: 400, shade: 0.1 } });
+  assert.deepEqual([cover[0].opacity, cover[1].text], [0.1, "Larnaka"]);
+  assert.deepEqual(details.map((object) => object.layerId), ["region-back-1", "region"]);
+  assert.equal(cta[0].layerId, "high");
+  const plain = build({}, { cta: { calm: 200, shade: 0.1 } });
+  assert.deepEqual([plain[0][0].layerId, plain[0][1].text], ["low", "Larnaca"], "nothing measured, no name written");
+  assert.deepEqual(plain[1].map((object) => object.layerId), ["region-else-1"]);
+  assert.equal(plain[2][0].layerId, "low");
+  assert.equal(build({}, { cta: { calm: 500, shade: 0.3 } })[2][0].layerId, "low", "too pale a sky");
+});
+
+test("a tagline that is long or repeats the area, rooms or price is sent back, other numbers are not", () => {
+  const offer = { price: 485000, area_m2: 85, rooms: 4 };
+  assert.deepEqual(taglineProblems(offer, "Vlastná záhrada, 300 m od mora"), []);
+  assert.match(taglineProblems(offer, "Dom, 85 m²").join(), /85 is shown/);
+  assert.match(taglineProblems(offer, "Za 485 000 €").join(), /485000 is shown/);
+  assert.match(taglineProblems(offer, "x".repeat(41)).join(), /limit is 40/);
+});
+
+test("highlights and the place's text keep their limits, and an edit by hand reaches the slides", async (t) => {
+  assert.deepEqual(highlightProblems("Výhľad na more\nTerasa"), []);
+  assert.deepEqual(highlightProblems(undefined), []);
+  assert.equal(highlightProblems(`a\nb\nc\n${"x".repeat(29)}`).length, 2);
+
+  const { call, offerWith } = await startApp(t, undefined);
+  const id = await offerWith(SKYLINE_ID);
+  await call("POST", `/api/offers/${id}/steps/design/approve`);
+  assert.equal(regionProblems("x".repeat(131)).length, 1);
+  assert.deepEqual(regionProblems("Pokojná štvrť pri mori."), []);
+  const extrasOn = async (body: object) => {
+    await call("PUT", `/api/offers/${id}/steps/texts?language=sk`, body);
+    await call("POST", `/api/offers/${id}/steps/texts/approve?language=sk`);
+    const built = await call("POST", `/api/offers/${id}/steps/slides/generate?language=sk`);
+    const { pages } = await call("GET", `/api/designs/${built.data.design_id}`);
+    return [["highlights", 1], ["region", 2]].map(([name, page]) =>
+      JSON.parse(pages[page].canvas_json).objects.find((object: { fieldName?: string }) => object.fieldName === name)?.text);
+  };
+  assert.deepEqual(await extrasOn(TEXTS), [undefined, undefined], "left out, no sample text stays on the slides");
+  assert.deepEqual(await extrasOn({ highlights: "Výhľad na more\n\n Terasa ", region: "Pokojná štvrť pri mori." }), ["Výhľad na more\nTerasa", "Pokojná štvrť pri mori."]);
+});
+
+test("a concept theme asks Claude for a tagline, and asks again when it lists facts; other themes get a meta line", async (t) => {
+  const seen: { tagline?: boolean; problems?: string[] }[] = [];
+  const { call, offerWith } = await startApp(t, undefined, {
+    async texts(input) { seen.push(input); return { ...TEXTS, subline: input.problems ? "Vlastná záhrada" : TEXTS.subline }; },
+  });
+  const write = async (theme: string) => {
+    const id = await offerWith(theme);
+    await call("POST", `/api/offers/${id}/steps/design/approve`);
+    await call("POST", `/api/offers/${id}/steps/texts/generate?language=sk`, {}, 202);
+    let step: { status: string; data: { subline: string } };
+    await until(async () => (step = (await call("GET", `/api/offers/${id}/steps`)).steps.find((s: { step: string }) => s.step === "texts")).status === "ready");
+    return step!.data.subline;
+  };
+  assert.equal(await write(SKYLINE_ID), "Vlastná záhrada");
+  assert.deepEqual(seen.map(({ tagline, problems }) => [tagline, problems?.length]), [[true, undefined], [true, 1]]);
+  assert.equal(await write("theme-estate"), TEXTS.subline);
+  assert.equal(seen[2].tagline, false);
 });
 
 // ── Through the routes ────────────────────────────────────────────────
@@ -161,14 +301,14 @@ const generator: StepGenerator = {
   async caption() { return { caption: "Text", hashtags: [], alt_texts: [] }; },
 };
 
-async function startApp(t: TestContext, imageEditor?: ImageEditor) {
+async function startApp(t: TestContext, imageEditor?: ImageEditor, steps: Partial<StepGenerator> = {}) {
   const root = await mkdtemp(join(tmpdir(), "carousel-scenes-"));
   const db = await openDatabase(":memory:");
   await seedThemes(db);
   const storage = await createLocalStorage(join(root, "uploads"));
   const renderer = { async render(): Promise<Uint8Array> { throw new Error("no render"); }, async close() {} };
   t.after(async () => { await db.close(); await rm(root, { recursive: true, force: true, maxRetries: 3 }); });
-  const app = createServerApp({ db, storage, renderer, config: {}, stepGenerator: generator, imageEditor });
+  const app = createServerApp({ db, storage, renderer, config: {}, stepGenerator: { ...generator, ...steps }, imageEditor });
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- answers of many routes
   async function call(method: string, path: string, body?: unknown, status = 200): Promise<any> {
     const res = await app.request(path, { method, ...(body === undefined ? {} : body instanceof FormData ? { body }
@@ -208,7 +348,7 @@ async function until(done: () => Promise<boolean>) {
   assert.fail("timed out");
 }
 
-for (const theme of [SKYLINE_ID, CREAM_ID, NUMBERS_ID, BEHIND_ID, SEARCH_ID]) {
+for (const theme of [CREAM_ID, NUMBERS_ID, BEHIND_ID, SEARCH_ID]) {
   test(`${theme}: the design waits for its scene, and the slides are filled from it`, async (t) => {
     const { call, offerWith, settle } = await startApp(t, fakeEditor().editor);
     const id = await offerWith(theme);

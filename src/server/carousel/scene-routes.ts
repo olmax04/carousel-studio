@@ -14,8 +14,9 @@ const SceneSchema = z.object({
   uses_ai: z.boolean().describe("Making it calls the image model (OPENROUTER_API_KEY)"),
   status: z.enum(["none", "generating", "ready", "stale", "failed"]),
   requirements: z.array(z.object({ text: z.string(), ok: z.boolean().nullable().describe("null: only checked while the scene is made") })),
-  parts: z.record(z.string(), z.string()).describe("Upload URLs by theme field: scene_photo, scene_subject, scene_cutout, scene_digits"),
+  parts: z.record(z.string(), z.string()).describe("Upload URLs by theme field: scene_cutout, scene_poster, scene_object, scene_digits"),
   error: z.string().nullable(),
+  note: z.string().nullable().describe("Advice about the finished scene"),
 });
 const scene = (description: string) => ({ description, content: { "application/json": { schema: SceneSchema } } });
 const params = z.object({ id: z.string() });

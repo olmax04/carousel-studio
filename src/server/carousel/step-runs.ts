@@ -6,12 +6,13 @@ import type { Database } from "../db.js";
 import type { Storage } from "../storage/index.js";
 import { getUpload } from "../uploads.js";
 import {
-  GenerationError, SLIDE_FIELDS, type CaptionField, type Language, type CaptionTexts, type PhotoPrefs, type SlideField, type SlideTexts, type StepGenerator,
+  EXTRA_TEXTS, GenerationError, SLIDE_FIELDS, type CaptionField, type Language, type CaptionTexts, type PhotoPrefs, type RewritableText, type SlideField, type SlideTexts, type StepGenerator,
 } from "./generator.js";
 import {
-  MAX_PHOTOS, brandLogo, factsOf, loadTheme, mapLimit, measure, readPhoto, buildCarousel, themeFields, type Offer, type Photo,
+  MAX_PHOTOS, brandLogo, factsOf, loadTheme, mapLimit, measure, readPhoto, buildCarousel, themeFields, extraTexts, tonesOf, type Offer, type Photo,
 } from "./generations.js";
 import { partsOf, requireScene } from "./scenes.js";
+import { isFacts } from "./themes.js";
 import { TEXT_LIMITS, lengthWarnings, numberWarnings, slopWarnings, type Warning } from "./quality.js";
 import {
   StepError, checkPhotoPlan, describe, guardOpen, invalidateAfter, rowsOf, stepData, syncCarousels, viewOf,
@@ -30,7 +31,7 @@ export interface StepRunDeps {
 
 export type RunOptions =
   | { step: "photos"; prefs?: PhotoPrefs }
-  | { step: "texts"; field?: SlideField }
+  | { step: "texts"; field?: RewritableText }
   | { step: "caption"; field?: CaptionField };
 
 /** Gallery pairs to ask for: every photo but the cover (and a closing photo, from four up) in pairs, at most four. */
@@ -40,6 +41,41 @@ export function galleryPairsFor(usable: number) {
 }
 
 const SLIDE_LIMITS = Object.fromEntries(SLIDE_FIELDS.map((field) => [field, TEXT_LIMITS[field]])) as Record<SlideField, number>;
+
+/** A tagline stays on one line of the cover. A person may write a longer one: it wraps. */
+const TAGLINE_LIMIT = 40;
+
+/** What is wrong with Claude's tagline: too long, or repeating a fact that has its own slide. */
+export function taglineProblems(offer: Pick<Offer, "price" | "area_m2" | "rooms">, subline: string): string[] {
+  const length = [...subline].length;
+  const numbers = (subline.match(/\d+(?:[ \u00a0\u202f.,]\d+)*/g) ?? []).map((written) => written.replace(/[^\d]/g, ""));
+  const repeated = [offer.price, offer.area_m2, offer.rooms].filter((fact) => fact !== null && numbers.includes(String(fact).replace(/[^\d]/g, "")));
+  return [
+    ...(length > TAGLINE_LIMIT ? [`subline: ${length} characters, the limit is ${TAGLINE_LIMIT}; shorten it.`] : []),
+    ...(repeated.length ? [`subline: ${repeated.join(", ")} is shown on another slide; write a phrase about the property instead.`] : []),
+  ];
+}
+
+/** Up to three lines, each short enough to stay whole on the slide. */
+const HIGHLIGHTS = { max: 3, length: 28 };
+
+/** The place's description: three lines under its name. */
+const REGION = { length: 130 };
+
+/** What is wrong with Claude's text about the place. */
+export function regionProblems(region = ""): string[] {
+  const length = [...region].length;
+  return length > REGION.length ? [`region: ${length} characters, the limit is ${REGION.length}; shorten it.`] : [];
+}
+
+/** What is wrong with Claude's highlights: too many, or a line that would wrap. */
+export function highlightProblems(highlights = ""): string[] {
+  const lines = highlights.split("\n").filter(Boolean);
+  return [
+    ...(lines.length > HIGHLIGHTS.max ? [`highlights: ${lines.length} lines, at most ${HIGHLIGHTS.max}; keep the strongest.`] : []),
+    ...lines.filter((line) => [...line].length > HIGHLIGHTS.length).map((line) => `highlights: "${line}" is longer than ${HIGHLIGHTS.length} characters; shorten it.`),
+  ];
+}
 
 /** Warnings on slide texts: numbers the offer does not have, texts over their limit, stock phrases. */
 export function slideTextWarnings(offer: Offer, texts: SlideTexts, language: Language): Warning[] {
@@ -190,9 +226,16 @@ async function produce(deps: StepRunDeps, offer: Offer, language: string, option
     const plan = stepData<PhotosData>(rowOf(rows, "photos"));
     if (!plan) throw new StepError("Approve the photos first.", 409);
     const current = stepData<SlideTexts>(row) ?? undefined;
+    const pages = (await loadTheme(db, offer.theme_design_id))?.pages ?? [];
+    const tagline = pages.some((page) => isFacts(page.title));
+    const fields = themeFields(pages);
+    const highlights = fields.has("highlights") ? HIGHLIGHTS : undefined;
+    const region = fields.has("region") && offer.location.trim() ? REGION : undefined;
+    const place = extraTexts(fields).includes("place") && !!offer.location.trim();
+    const limits = tagline ? { ...SLIDE_LIMITS, subline: TAGLINE_LIMIT } : SLIDE_LIMITS;
     const write = async (problems?: string[], previous = current) => {
       const answer = await generator.texts({
-        offer: facts, language: lang, plan, limits: SLIDE_LIMITS, brand, notes: offer.notes,
+        offer: facts, language: lang, plan, limits, tagline, highlights, region, place, brand, notes: offer.notes,
         current: previous, field: options.field, problems,
       });
       const data: SlideTexts = options.field && current ? { ...current, [options.field]: answer[options.field] } : pickSlideTexts(answer);
@@ -203,7 +246,13 @@ async function produce(deps: StepRunDeps, offer: Offer, language: string, option
     };
     // One more request when the quality checks find something Claude can fix; what remains is shown as warnings.
     const first = await write();
-    const problems = problemsOf(first.warnings);
+    const wrote = (field: RewritableText) => !options.field || options.field === field;
+    const problems = [
+      ...problemsOf(first.warnings),
+      ...(tagline && wrote("subline") ? taglineProblems(offer, first.data.subline) : []),
+      ...(highlights && wrote("highlights") ? highlightProblems(first.data.highlights) : []),
+      ...(region && wrote("region") ? regionProblems(first.data.region) : []),
+    ];
     return problems.length ? write(problems, first.data) : first;
   }
 
@@ -227,7 +276,10 @@ async function produce(deps: StepRunDeps, offer: Offer, language: string, option
   return problems.length ? write(problems, first.data) : first;
 }
 
-const pickSlideTexts = (texts: SlideTexts): SlideTexts => Object.fromEntries(SLIDE_FIELDS.map((field) => [field, texts[field]])) as SlideTexts;
+const pickSlideTexts = (texts: SlideTexts): SlideTexts => ({
+  ...Object.fromEntries(SLIDE_FIELDS.map((field) => [field, texts[field]])) as Record<SlideField, string>,
+  ...Object.fromEntries(EXTRA_TEXTS.flatMap((name) => (texts[name] === undefined ? [] : [[name, texts[name]]]))),
+});
 
 // ── Slides ────────────────────────────────────────────────────────────
 
@@ -266,7 +318,7 @@ export async function buildSlides(deps: Pick<StepRunDeps, "db" | "storage">, off
   const photos = await photoSizes(storage, offer.photos);
   const logo = await brandLogo(db, storage, offer.brand_kit_id);
   const scene = await requireScene(db, storage, offer, theme);
-  const built = buildCarousel(theme, offer, language as Language, plan, texts, photos, logo, scene);
+  const built = buildCarousel(theme, offer, language as Language, plan, texts, photos, logo, scene, await tonesOf(storage, theme, plan, photos));
   const name = `${offer.title} — ${language.toUpperCase()}`;
 
   return db.atomic((tx) => {

@@ -60,6 +60,8 @@ CREATE TABLE IF NOT EXISTS offers (
   currency TEXT NOT NULL DEFAULT 'EUR',
   area_m2 REAL,
   rooms INTEGER,
+  -- What rooms counts: 'rooms', or 'bedrooms' (VIDORO gives only those).
+  rooms_unit TEXT NOT NULL DEFAULT 'rooms',
   floor TEXT,
   -- JSON arrays, like brand_kits. photos: /api/uploads/<key> URLs in the user's order;
   -- languages: a subset of sk, ru, pl, en.

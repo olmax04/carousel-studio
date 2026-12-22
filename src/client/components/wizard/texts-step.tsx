@@ -1,7 +1,7 @@
 import { useEffect } from "preact/hooks";
 import { LoaderCircle, Save, Sparkles, WandSparkles } from "lucide-preact";
 import { languageName } from "../../lib/offer-labels";
-import { SLIDE_FIELDS, TEXT_LIMITS, fieldWarnings, type SlideField, type SlideTexts } from "../../lib/wizard-steps";
+import { SLIDE_FIELDS, TEXT_LIMITS, fieldWarnings, type ExtraText, type SlideField, type SlideTexts } from "../../lib/wizard-steps";
 import type { ScreenProps } from "./offer-wizard";
 import { BlockedNotice, Counter, FieldWarnings, LanguageTabs, StepBar, StepNotices, useDraft, useStepCalls } from "./step-ui";
 
@@ -13,10 +13,17 @@ export const SLIDE_FIELD_LABELS: Record<SlideField, string> = {
   cta_button: "Кнопка на финальном слайде",
 };
 
+/** Texts some themes show; they may stay empty. */
+const EXTRA_TEXTS: Record<ExtraText, { label: string; hint: string }> = {
+  highlights: { label: "Особенности на слайде с фактами", hint: "До трёх строк, по одной особенности в строке. Можно оставить пустым." },
+  place: { label: "Название места", hint: "Как его пишут на этом языке. Пусто — на слайде будет расположение из объекта." },
+  region: { label: "Описание района", hint: "Одно-два предложения под названием места, до 130 знаков. Проверьте факты: Claude мог взять их не из объекта. Можно оставить пустым." },
+};
+
 const blank = (): SlideTexts => Object.fromEntries(SLIDE_FIELDS.map((field) => [field, ""])) as SlideTexts;
 
 /** Step 4, per language: the texts on the slides. */
-export function TextsStep({ offer, steps, language, view, reload, advance, go, setDirty }: ScreenProps) {
+export function TextsStep({ offer, themes, steps, language, view, reload, advance, go, setDirty }: ScreenProps) {
   const calls = useStepCalls(offer.id, "texts", language, reload);
   const saved = (view.data as SlideTexts | null) ?? blank();
   const { draft, setDraft, dirty, saving } = useDraft<SlideTexts>(saved, `${view.updated_at}:${view.status}`);
@@ -27,6 +34,7 @@ export function TextsStep({ offer, steps, language, view, reload, advance, go, s
 
   const generating = view.status === "generating";
   const busy = !!calls.busy || generating;
+  const extras = themes.find((theme) => theme.id === offer.theme_design_id)?.extra_texts ?? [];
   const empty = SLIDE_FIELDS.filter((field) => !draft[field].trim());
 
   /** Saves the edits; true when there was nothing to save or the server took them. */
@@ -35,7 +43,7 @@ export function TextsStep({ offer, steps, language, view, reload, advance, go, s
     saving();
     return (await calls.edit({ ...draft })) !== null;
   };
-  const rewrite = async (field?: SlideField) => {
+  const rewrite = async (field?: SlideField | ExtraText) => {
     if (!await save()) return;
     await calls.generate(field ? { field } : {});
   };
@@ -90,6 +98,31 @@ export function TextsStep({ offer, steps, language, view, reload, advance, go, s
             </div>
           );
         })}
+        {extras.map((name) => (
+          <div key={name} class="min-w-0">
+            <div class="flex items-end justify-between gap-2">
+              <label class="field-label" for={`texts-${name}`}>{EXTRA_TEXTS[name].label}</label>
+              {view.data !== null && (
+                <button class="btn btn-ghost h-6 px-1.5 text-fine mb-1" disabled={busy} onClick={() => void rewrite(name)} title="Claude перепишет только это поле">
+                  <WandSparkles size={12} />
+                  Переписать поле
+                </button>
+              )}
+            </div>
+            <textarea
+              id={`texts-${name}`}
+              class="field h-auto py-2"
+              rows={3}
+              maxLength={300}
+              value={draft[name] ?? ""}
+              disabled={generating}
+              aria-describedby={`texts-${name}-hint`}
+              onInput={(e) => setDraft((d) => ({ ...d, [name]: (e.target as HTMLTextAreaElement).value }))}
+            />
+            <p id={`texts-${name}-hint`} class="text-fine text-muted m-0 mt-1">{EXTRA_TEXTS[name].hint}</p>
+            {!dirty && <FieldWarnings warnings={fieldWarnings(view.warnings, name)} />}
+          </div>
+        ))}
       </div>
 
       <StepBar

@@ -58,6 +58,44 @@ const ALL_SKILLS = parseSkillRefs([
   "anti-slop-editor=skill_slop@skver_slop", "brand-voice=skill_brand@skver_brand",
 ].join(","))!;
 
+test("the request says whether the subline is a tagline or a line of facts", async () => {
+  const { client, calls } = fakeAnthropic(message(TEXTS), message(TEXTS));
+  const generator = createClaudeStepGenerator({ client, model: "m", library });
+  await generator.texts(textsInput());
+  await generator.texts(textsInput({ tagline: true }));
+  const prompts = calls.map((call) => JSON.stringify(call.messages));
+  assert.match(prompts[0], /Subline: a meta line/);
+  assert.match(prompts[1], /Subline: a tagline.*No deal type/);
+});
+
+test("highlights are asked for only when the theme shows them, and come back one per line", async () => {
+  const { client, calls } = fakeAnthropic(message({ ...TEXTS, highlights: [" Výhľad na more ", "", "Terasa"] }), message(TEXTS));
+  const generator = createClaudeStepGenerator({ client, model: "m", library });
+  assert.equal((await generator.texts(textsInput({ highlights: { max: 3, length: 28 } }))).highlights, "Výhľad na more\nTerasa");
+  assert.equal((await generator.texts(textsInput())).highlights, undefined);
+  assert.match(JSON.stringify(calls[0].messages), /Highlights: up to 3 lines of at most 28 characters/);
+  assert.doesNotMatch(JSON.stringify(calls[1].messages), /Highlights:/);
+});
+
+test("the place's name is asked for in the slide's language only when the theme shows it", async () => {
+  const { client, calls } = fakeAnthropic(message({ ...TEXTS, place: " Larnaka " }), message(TEXTS));
+  const generator = createClaudeStepGenerator({ client, model: "m", library });
+  assert.equal((await generator.texts(textsInput({ place: true }))).place, "Larnaka");
+  assert.ok(!("place" in await generator.texts(textsInput())));
+  assert.match(JSON.stringify(calls[0].messages), /Place: the offer's/);
+  assert.doesNotMatch(JSON.stringify(calls[1].messages), /Place:/);
+});
+
+test("the place is described only when asked, with a rule against guessing, and may stay empty", async () => {
+  const { client, calls } = fakeAnthropic(message({ ...TEXTS, region: " Pokojná štvrť. " }), message({ ...TEXTS, region: "" }), message(TEXTS));
+  const generator = createClaudeStepGenerator({ client, model: "m", library });
+  assert.equal((await generator.texts(textsInput({ region: { length: 130 } }))).region, "Pokojná štvrť.");
+  assert.equal((await generator.texts(textsInput({ region: { length: 130 } }))).region, "");
+  assert.ok(!("region" in await generator.texts(textsInput())));
+  assert.match(JSON.stringify(calls[0].messages), /Region: .*at most 130 characters.*Return an empty string when you are not certain/);
+  assert.doesNotMatch(JSON.stringify(calls[2].messages), /Region:/);
+});
+
 test("without uploaded skills, the step's skill texts go into the system prompt with only this language's and brand's references", async () => {
   const { calls, client } = fakeAnthropic(message(TEXTS));
   const generator = createClaudeStepGenerator({ client, model: "claude-opus-5-5", library });

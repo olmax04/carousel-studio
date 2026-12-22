@@ -10,7 +10,7 @@ description: Write the Instagram caption, hashtags and per-slide alt texts for a
 Only the first line or two show before "more". Structure:
 
 1. **Hook** (one line): the property and its strongest real fact. "3-room flat with a south balcony in Ružinov, 85 m²." Not a question to the reader, not "Look at this!".
-2. **Key facts** (a short block, one per line): price, area, rooms, floor, deal type. Plain lines; at most one emoji per line as a bullet, or none.
+2. **Key facts** (a short block, one per line): price, area, rooms, floor, deal type. When the offer's `rooms_unit` is "bedrooms", `rooms` counts bedrooms: write "2 spálne", "2 спальни", "2 sypialnie", "2 bedrooms", never a flat type made from it ("2-izbový byt"). Plain lines; at most one emoji per line as a bullet, or none.
 3. **What it is like** (two or three sentences): the features from the offer and what they mean for living there, in concrete words (the balcony faces south; the kitchen was redone in 2024). Only what the offer states.
 4. **Call to action** with the contact exactly as given: "Book a viewing: +421 900 000 000".
 

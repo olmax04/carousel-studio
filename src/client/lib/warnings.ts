@@ -1,6 +1,6 @@
 // Carousel quality warnings (server: src/server/carousel/quality.ts) as Russian sentences.
 
-export type TextField = "headline" | "subline" | "price" | "cta_title" | "cta_button" | "caption";
+export type TextField = "headline" | "subline" | "price" | "cta_title" | "cta_button" | "highlights" | "place" | "region" | "caption";
 
 export type CarouselWarning =
   | { code: "number_not_in_offer"; field: TextField; value: string }
@@ -19,6 +19,9 @@ const WHERE: Record<TextField, string> = {
   price: "в цене",
   cta_title: "в заголовке последнего слайда",
   cta_button: "на кнопке",
+  highlights: "в особенностях",
+  place: "в названии места",
+  region: "в описании района",
   caption: "в подписи",
 };
 

@@ -2,6 +2,7 @@
 
 export type Language = "sk" | "ru" | "pl" | "en";
 export type OfferKind = "sale" | "rent";
+export type RoomsUnit = "rooms" | "bedrooms";
 /** Slide format: 4:5 is 1080×1350, 3:4 is 1080×1440. */
 export type SlideFormat = "4:5" | "3:4";
 
@@ -14,6 +15,8 @@ export interface OfferPayload {
   currency: string;
   area_m2: number | null;
   rooms: number | null;
+  /** What rooms counts. */
+  rooms_unit: RoomsUnit;
   floor: string | null;
   features: string[];
   description: string;
@@ -46,6 +49,7 @@ export interface OfferFormState {
   currency: string;
   area_m2: string;
   rooms: string;
+  rooms_unit: RoomsUnit;
   floor: string;
   features: string;
   description: string;
@@ -79,6 +83,7 @@ export function emptyOfferForm(): OfferFormState {
     currency: "EUR",
     area_m2: "",
     rooms: "",
+    rooms_unit: "rooms",
     floor: "",
     features: "",
     description: "",
@@ -114,6 +119,7 @@ export function toOfferPayload(state: OfferFormState): OfferPayload {
     currency: state.currency.trim().toUpperCase() || "EUR",
     area_m2: parseNumber(state.area_m2),
     rooms: parseNumber(state.rooms),
+    rooms_unit: state.rooms_unit,
     floor: state.floor.trim() || null,
     features: state.features.split("\n").map((line) => line.trim()).filter(Boolean),
     description: state.description.trim(),
@@ -142,6 +148,7 @@ export function fromOffer(offer: Offer): OfferFormState {
     currency: offer.currency,
     area_m2: numberText(offer.area_m2),
     rooms: numberText(offer.rooms),
+    rooms_unit: offer.rooms_unit ?? "rooms",
     floor: offer.floor ?? "",
     features: offer.features.join("\n"),
     description: offer.description,
@@ -168,7 +175,7 @@ export function validateOfferForm(state: OfferFormState): OfferFormErrors {
   const area = normalizeNumber(state.area_m2);
   if (area && (!DECIMAL.test(area) || Number(area) === 0)) errors.area_m2 = "Площадь — число больше нуля, например 85,5.";
   const rooms = normalizeNumber(state.rooms);
-  if (rooms && !INTEGER.test(rooms)) errors.rooms = "Комнаты — целое число, например 3.";
+  if (rooms && !INTEGER.test(rooms)) errors.rooms = "Комнаты или спальни — целое число, например 3.";
   if (state.photos.length === 0) errors.photos = "Добавьте хотя бы одно фото.";
   else if (state.photos.length > MAX_OFFER_PHOTOS) {
     errors.photos = `Не больше ${MAX_OFFER_PHOTOS} фото — уберите ${state.photos.length - MAX_OFFER_PHOTOS}.`;

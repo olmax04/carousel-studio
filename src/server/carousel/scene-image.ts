@@ -7,6 +7,7 @@
 
 import sharp from "sharp";
 import { GenerationError } from "./generator.js";
+import { shadeFor } from "./tone.js";
 import type { EditRequest, ImageEditor } from "./image-editor.js";
 
 export interface Size { width: number; height: number }
@@ -14,23 +15,29 @@ export const SCENE: Size = { width: 1080, height: 1350 };
 export const CUTOUT: Size = { width: 1080, height: 810 };
 export const DIGITS: Size = { width: 920, height: 720 };
 /** The scene's pictures by the theme field each one fills, and their sizes. */
-export const SCENE_SIZES = { scene_photo: SCENE, scene_subject: SCENE, scene_cutout: CUTOUT, scene_digits: DIGITS } satisfies Record<string, Size>;
+export const SCENE_SIZES = { scene_cutout: CUTOUT, scene_poster: SCENE, scene_object: SCENE, scene_digits: DIGITS } satisfies Record<string, Size>;
 export type ScenePart = keyof typeof SCENE_SIZES;
 
 /** A finished scene, as stored with the offer. */
 export interface Scene {
   /** Upload URLs. */
   parts: Partial<Record<ScenePart, string>>;
-  /** Where the building starts in scene_photo, px from the top. */
-  skyline: number | null;
+  /** What a poster made of scene_poster and scene_object needs to know of them. */
+  poster?: PosterLook;
+}
+export interface PosterLook {
+  /** Where a big word behind the house stands, px from the slide's top. */
+  line: number;
+  /** Flat colour that goes with the light in the photo. */
+  ground: string;
+  /** The photo had too little sky, so the model continued it. */
+  painted: boolean;
 }
 
 /** A photo of a wider format is cropped at the sides rather than shown lower than this. */
 const MIN_PHOTO_HEIGHT = 700;
 /** Rows over which the photo's top edge melts into the sky painted above it. */
 const FEATHER = 40;
-/** Texts stand above this line of the scene, so the building must start below it. */
-export const CLEAR_SKY = 500;
 
 /** A check of the photo or of the model's answer that did not pass; the message tells what to change. */
 const refuse = (message: string) => new GenerationError(message, 400);
@@ -118,40 +125,36 @@ export async function matteOf(answer: Uint8Array, size: Size): Promise<Buffer> {
   return matte;
 }
 
-/** Share of the middle columns of a row that is not sky; trees at the sides do not count. */
-function middleShare(matte: Uint8Array, width: number, y: number) {
-  const [from, to] = [Math.round(width * 0.2), Math.round(width * 0.8)];
-  let solid = 0;
-  for (let x = from; x < to; x++) if (matte[y * width + x] > 128) solid++;
-  return solid / (to - from);
-}
-
 /**
  * The first row where the building stands out of the sky: a tenth of the width
- * without a gap, in the middle half. Trees at the sides and loose leaves are not that.
+ * without a gap, in the middle half, with a solid wall or roof under it. Trees at
+ * the sides and branches hanging into the frame are not that.
  */
 export function skylineOf(matte: Uint8Array, { width, height }: Size) {
   const [from, to] = [Math.round(width * 0.25), Math.round(width * 0.75)];
+  const span = Math.round(width / 10);
+  const depth = Math.round(height * 0.06);
+  const standsOn = (left: number, top: number) => {
+    let gaps = 0;
+    for (let y = top; y < Math.min(height, top + depth); y++) for (let x = left; x < left + span; x++) if (matte[y * width + x] <= 128) gaps++;
+    return gaps <= span * depth * 0.03;
+  };
   for (let y = 0; y < height; y++) {
     let run = 0;
     for (let x = from; x < to; x++) {
       run = matte[y * width + x] > 128 ? run + 1 : 0;
-      if (run >= width / 10) return y;
+      if (run >= span && (run - span) % 8 === 0 && standsOn(x - span + 1, y)) return y;
     }
   }
   return height;
 }
 
-/** What the matte must show for the concept to work. `top` is where the photo starts in the frame. */
-export function checkMatte(matte: Uint8Array, size: Size, top: number, clear: number) {
+/** What the matte must show for the house to be cut out of its sky; `clear` is the sky needed over the roof. */
+export function checkMatte(matte: Uint8Array, size: Size, clear: number) {
   const skyline = skylineOf(matte, size);
   if (skyline > size.height * 0.85) throw refuse("На обложке не найден дом. Выберите обложкой фото фасада на фоне неба.");
-  if (top === 0 ? skyline <= 4 : middleShare(matte, size.width, Math.min(top + FEATHER, size.height - 1)) >= 0.1) {
-    throw refuse("Нужен фасад с небом над крышей: на этой обложке неба нет или крыша обрезана краем фото. Выберите другую обложку на шаге «Фото».");
-  }
-  if (skyline < top) throw retry("Модель дорисовала в небе лишнее. Попробуйте ещё раз.");
-  if (skyline < clear) throw refuse("Над домом мало неба, текст ляжет на крышу. Выберите обложку, где дом снят дальше или ниже в кадре.");
-  return skyline;
+  if (skyline <= 4) throw refuse("Нужен фасад с небом над крышей: на этой обложке неба нет или крыша обрезана краем фото. Выберите другую обложку на шаге «Фото».");
+  if (skyline < clear) throw refuse("Над домом мало неба, или его закрывают ветки. Выберите обложку, где дом снят дальше или ниже в кадре, а над крышей чисто.");
 }
 
 /** The picture with the matte as its transparency. */
@@ -174,25 +177,15 @@ const MATTE_PROMPT =
   "Only these two colours, crisp edges, no grey areas, no outlines, no text. Every edge must stay at exactly the same pixel position as in the photo; " +
   "return the same framing and aspect ratio.";
 
+const OBJECT_PROMPT =
+  "Make a precise segmentation matte of the main building in this photo. Paint the main building pure white (#ffffff), with its roof, chimneys, balconies, terraces, " +
+  "railings, windows and everything seen through its glass. Paint everything else pure black (#000000): sky, clouds, trees and branches, also where they hang in front of the building, " +
+  "ground, water, people, vehicles and other buildings. Only these two colours, crisp edges, no grey areas, no outlines, no text. " +
+  "Every edge must stay at exactly the same pixel position as in the photo; return the same framing and aspect ratio.";
+
 const asPng = (bytes: Buffer): EditRequest["image"] => ({ mime: "image/png", bytes: new Uint8Array(bytes) });
 
 // ── Building ──────────────────────────────────────────────────────────
-
-export interface SkyScene { photo: Buffer; subject: Buffer; skyline: number }
-
-/** The cover photo as a tall scene with open sky, and the building of that scene on its own layer. */
-export async function buildSkyScene(editor: ImageEditor, cover: Uint8Array): Promise<SkyScene> {
-  const { placed, top } = await placePhoto(cover);
-  let scene: Buffer = placed;
-  if (top > 0) {
-    const unfinished = await unfinishedScene(placed, top);
-    const answer = await editor.edit({ image: asPng(unfinished), prompt: skyPrompt(Math.round((100 * top) / SCENE.height)), aspectRatio: "4:5" });
-    scene = await restorePhoto(answer.bytes, placed, top);
-  }
-  const matte = await matteOf((await editor.edit({ image: asPng(scene), prompt: MATTE_PROMPT, aspectRatio: "4:5" })).bytes, SCENE);
-  const skyline = checkMatte(matte, SCENE, top, CLEAR_SKY);
-  return { photo: await sharp(scene).jpeg({ quality: 92, chromaSubsampling: "4:4:4" }).toBuffer(), subject: await cut(scene, matte, SCENE), skyline };
-}
 
 /** The cover photo without its sky. */
 export async function buildCutout(editor: ImageEditor, cover: Uint8Array): Promise<Buffer> {
@@ -200,8 +193,175 @@ export async function buildCutout(editor: ImageEditor, cover: Uint8Array): Promi
   // A wide photo is lower than the frame's 4:3: crop its sides instead of leaving a gap.
   const framed = await sharp(placed).resize({ ...CUTOUT, fit: "cover" }).png().toBuffer();
   const matte = await matteOf((await editor.edit({ image: asPng(framed), prompt: MATTE_PROMPT, aspectRatio: "4:3" })).bytes, CUTOUT);
-  checkMatte(matte, CUTOUT, 0, Math.round(CUTOUT.height * 0.06));
+  checkMatte(matte, CUTOUT, Math.round(CUTOUT.height * 0.06));
   return cut(framed, matte, CUTOUT);
+}
+
+// ── Poster ────────────────────────────────────────────────────────────
+
+/** Grounds white text is read on: for a warm sky, a dark one and any other. */
+export const GROUNDS = { warm: "#a14a2c", night: "#16283c", day: "#1f5a7d" };
+
+/** The ground that goes with the upper part of the photo, the building left out. */
+export async function groundOf(picture: Buffer, matte: Uint8Array) {
+  const rgb = await sharp(picture).removeAlpha().toColourspace("srgb").raw().toBuffer();
+  let [light, warm, count] = [0, 0, 0];
+  for (let i = 0; i < matte.length * 0.45; i++) if (matte[i] < 20) {
+    const [r, g, b] = [rgb[i * 3], rgb[i * 3 + 1], rgb[i * 3 + 2]];
+    light += 0.3 * r + 0.59 * g + 0.11 * b;
+    if (r > b + 12 && r > g + 10) warm++;
+    count++;
+  }
+  if (light < 70 * count) return GROUNDS.night;
+  // A sunset is half violet: a third of it in orange is enough.
+  return warm > count / 3 ? GROUNDS.warm : GROUNDS.day;
+}
+
+/** Height of the big word's letters, in px, and how much of them may be covered: of the word and of any one letter. */
+const WORD = { height: 190, letters: 7, share: 0.13, letter: 0.36 };
+
+/** The lowest line a word can stand on behind the house and still be read; a tower or a chimney pushes it up. */
+export function wordLine(matte: Uint8Array, size: Size) {
+  const [from, to] = [Math.round(size.width * 0.07), Math.round(size.width * 0.93)];
+  const step = (to - from) / WORD.letters;
+  // Solid pixels above row y in each letter's column.
+  const above = Array.from({ length: WORD.letters }, (_, n) => {
+    const sums = [0];
+    for (let y = 0; y < size.height; y++) {
+      let solid = 0;
+      for (let x = Math.round(from + n * step); x < Math.round(from + (n + 1) * step); x++) if (matte[y * size.width + x] > 128) solid++;
+      sums.push(sums[y] + solid);
+    }
+    return sums;
+  });
+  for (let line = Math.min(size.height, skylineOf(matte, size) + Math.round(WORD.height * 0.25)); line > 0; line--) {
+    const covered = above.map((sums) => (sums[line] - sums[Math.max(0, line - WORD.height)]) / (step * WORD.height));
+    if (Math.max(...covered) <= WORD.letter && covered.reduce((a, b) => a + b) / covered.length <= WORD.share) return line;
+  }
+  return 0;
+}
+
+export interface Poster { photo: Buffer; object: Buffer; look: PosterLook }
+
+/** The photo as the model sees it: 4:3, or 4:5 for a tall one, which loses its foreground and never its roof. */
+const WIDE: Size = { width: 1800, height: 1350 };
+/** A cover with this much sky over the roof fills the slide by itself, px of the slide. */
+const ENOUGH_SKY = 290;
+/** Room over the roof where the model has to continue the sky: the word and the margin above it. */
+const WORD_ROOM = 370;
+/** Less sky than this is not worth a request: the painted strip would be all seam. */
+const MIN_PAINTED = 120;
+
+/** Opacity of the main building, one byte per pixel; specks elsewhere are dropped. */
+async function objectMatte(answer: Uint8Array, size: Size) {
+  const grey = await (await atSize(answer, size)).greyscale().extractChannel(0).raw().toBuffer();
+  const matte = Buffer.alloc(grey.length);
+  let unclear = 0;
+  for (let i = 0; i < grey.length; i++) {
+    if (grey[i] > 70 && grey[i] < 185) unclear++;
+    matte[i] = Math.max(0, Math.min(255, Math.round((grey[i] - 110) * 2.6)));
+  }
+  if (unclear / grey.length > 0.12) throw retry("Модель не смогла отделить дом от фона. Попробуйте ещё раз или выберите другую обложку.");
+  const seen = new Uint8Array(matte.length);
+  const parts: number[][] = [];
+  for (let start = 0; start < matte.length; start++) {
+    if (seen[start] || matte[start] === 0) continue;
+    const part = [start];
+    seen[start] = 1;
+    for (let n = 0; n < part.length; n++) {
+      const i = part[n];
+      const x = i % size.width;
+      for (const next of [x > 0 ? i - 1 : -1, x < size.width - 1 ? i + 1 : -1, i - size.width, i + size.width]) {
+        if (next >= 0 && next < matte.length && !seen[next] && matte[next] > 0) { seen[next] = 1; part.push(next); }
+      }
+    }
+    parts.push(part);
+  }
+  const largest = Math.max(0, ...parts.map((part) => part.length));
+  if (largest < matte.length * 0.04) throw refuse("На обложке не найден дом. Выберите обложкой фото, где дом виден целиком.");
+  for (const part of parts) if (part.length < largest * 0.08) for (const i of part) matte[i] = 0;
+  return matte;
+}
+
+/** The building's box in the matte. */
+function boxOf(matte: Uint8Array, { width, height }: Size) {
+  let [left, right, top] = [width, 0, height];
+  for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) if (matte[y * width + x] > 128) {
+    left = Math.min(left, x);
+    right = Math.max(right, x);
+    top = Math.min(top, y);
+  }
+  return { left, right, top };
+}
+
+/** Height of the photo on the slide: all of it where the roof leaves room for the word, else low enough to make that room. */
+function posterHeight(box: ReturnType<typeof boxOf>, size: Size) {
+  const roof = box.top / size.height;
+  if (roof * SCENE.height >= ENOUGH_SKY) return SCENE.height;
+  const least = Math.round((SCENE.width * size.height) / size.width);
+  // room = SCENE.height - height + roof * height
+  const height = Math.floor((SCENE.height - WORD_ROOM) / (1 - roof));
+  return Math.max(least, Math.min(SCENE.height - MIN_PAINTED, height));
+}
+
+/**
+ * The cover photo with its own sky, and its building on a layer of its own, so
+ * a word can stand between the two. A photo with too little sky for the word
+ * stands lower, and the model continues its sky above it.
+ */
+export async function buildPoster(editor: ImageEditor, cover: Uint8Array): Promise<Poster> {
+  const upright = await sharp(cover).rotate().flatten({ background: "#ffffff" }).toColourspace("srgb").removeAlpha().png().toBuffer({ resolveWithObject: true });
+  const tall = upright.info.width / upright.info.height < 1.15;
+  const size = tall ? SCENE : WIDE;
+  const framed = await sharp(upright.data).resize({ ...size, fit: "cover", position: tall ? "north" : "centre" }).png().toBuffer();
+  const matte = await objectMatte((await editor.edit({ image: asPng(framed), prompt: OBJECT_PROMPT, aspectRatio: tall ? "4:5" : "4:3" })).bytes, size);
+  const box = boxOf(matte, size);
+  if (box.top < size.height * 0.01) throw refuse("Крыша дома обрезана краем фото. Выберите обложку, где дом виден целиком.");
+
+  const height = posterHeight(box, size);
+  const width = Math.round((size.width * height) / size.height);
+  const left = Math.max(0, Math.min(width - SCENE.width, Math.round((((box.left + box.right) / 2) * width) / size.width - SCENE.width / 2)));
+  const top = SCENE.height - height;
+  const place = async (picture: Buffer) => sharp(await sharp(picture).resize({ width, height, fit: "fill" }).png().toBuffer())
+    .extract({ left, top: 0, width: SCENE.width, height }).png().toBuffer();
+  const placed = await place(framed);
+  const placedMatte = await sharp(await place(await sharp(matte, { raw: { ...size, channels: 1 } }).png().toBuffer())).extractChannel(0).raw().toBuffer();
+  const full = Buffer.alloc(SCENE.width * SCENE.height);
+  placedMatte.copy(full, top * SCENE.width);
+
+  const ground = await groundOf(placed, placedMatte);
+  const line = wordLine(full, SCENE);
+  let whole = placed;
+  if (top > 0) {
+    const answer = await editor.edit({ image: asPng(await unfinishedScene(placed, top)), prompt: skyPrompt(Math.round((100 * top) / SCENE.height)), aspectRatio: "4:5" });
+    whole = await restorePhoto(answer.bytes, placed, top);
+  }
+  const shade = await skyShade(whole, full, line);
+  const photo = shade ? await sharp(whole).composite([{ input: shade, left: 0, top: 0 }]).png().toBuffer() : whole;
+  return {
+    photo: await sharp(photo).jpeg({ quality: 92, chromaSubsampling: "4:4:4" }).toBuffer(),
+    // From the untouched photo: the roof may reach into the rows that melt into the painted sky.
+    object: await cut(await sharp({ create: { ...SCENE, channels: 3, background: ground } }).composite([{ input: placed, left: 0, top }]).png().toBuffer(), full, SCENE),
+    look: { line, ground, painted: top > 0 },
+  };
+}
+
+/** A shade over the sky down to the word's line and fading out below it, as strong as white letters need there; the building is laid over it untouched. */
+async function skyShade(scene: Buffer, matte: Uint8Array, line: number) {
+  const rgb = await sharp(scene).removeAlpha().raw().toBuffer();
+  const sum = [0, 0, 0];
+  let count = 0;
+  for (let i = 0; i < line * SCENE.width; i++) if (matte[i] < 20) {
+    for (let c = 0; c < 3; c++) sum[c] += rgb[i * 3 + c];
+    count++;
+  }
+  // The word is huge and stands on an even sky: it is read at less than small text needs.
+  const strength = count ? shadeFor(sum.map((value) => value / count), 2.3) : 0;
+  if (!strength) return null;
+  const height = Math.min(SCENE.height, line + 260);
+  return Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${SCENE.width}" height="${height}"><defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1">` +
+    `<stop offset="0" stop-color="rgb(18,30,48)" stop-opacity="${strength}"/><stop offset="${line / height}" stop-color="rgb(18,30,48)" stop-opacity="${strength}"/>` +
+    `<stop offset="1" stop-color="rgb(18,30,48)" stop-opacity="0"/></linearGradient></defs><rect width="100%" height="100%" fill="url(#g)"/></svg>`);
 }
 
 // ── Digits ────────────────────────────────────────────────────────────
@@ -212,7 +372,7 @@ const DIGIT_STROKES: Record<string, string> = {
   1: "M16 38L55 17V140",
   2: "M13 50C13 27 28 13 50 13C72 13 87 26 87 45C87 64 74 72 52 80C28 89 13 100 13 127H100",
   3: "M14 36C20 21 33 13 50 13C70 13 83 24 83 40C83 57 70 67 46 67C73 67 87 79 87 97C87 116 72 127 50 127C31 127 18 119 12 104",
-  4: "M70 140V17L16 98H100",
+  4: "M70 140V17L16 114H100",
   5: "M86 13H25L20 66C28 57 38 53 51 53C73 53 87 67 87 89C87 112 72 127 50 127C32 127 19 119 12 105",
   6: "M85 34C78 20 67 13 52 13C27 13 13 32 13 70C13 108 27 127 50 127C73 127 87 113 87 92C87 71 73 58 52 58C31 58 13 72 13 92",
   7: "M0 13H85L42 140",
@@ -237,9 +397,23 @@ export function digitWindows(number: string, fill: string) {
   }));
 }
 
-/** The number set as tall windows, each looking into one of the photos. */
-export async function buildDigits(number: string, photos: Uint8Array[]): Promise<Buffer> {
-  const columns = await Promise.all(digitWindows(number, "#fff").map(async ({ left, width, svg }, i) => ({
+/** Lightness (0–255) from which a photo stands out from the theme's dark ground, and the share of a digit that must reach it. */
+const READABLE = { lightness: 85, share: 0.7 };
+
+/** Whether a digit cut from the top of the photo would be read on a dark ground: night skies and dark trees would swallow it. */
+async function readsAsDigit(photo: Uint8Array, width: number) {
+  const height = Math.round(DIGITS.height / 10);
+  const column = await sharp(photo).rotate().resize({ width: Math.round(width / 10), height, fit: "cover" }).greyscale().raw().toBuffer();
+  const top = column.subarray(0, Math.round(column.length * 0.42));
+  return top.filter((value) => value >= READABLE.lightness).length >= top.length * READABLE.share;
+}
+
+/** The number set as tall windows, each looking into one of the photos: the first ones a digit reads well in, then the others. */
+export async function buildDigits(number: string, candidates: Uint8Array[]): Promise<Buffer> {
+  const windows = digitWindows(number, "#fff");
+  const reads = await Promise.all(candidates.map((photo) => readsAsDigit(photo, windows[0].width)));
+  const photos = [...candidates.filter((_, i) => reads[i]), ...candidates.filter((_, i) => !reads[i])];
+  const columns = await Promise.all(windows.map(async ({ left, width, svg }, i) => ({
     input: await sharp(photos[i]).rotate().resize({ width, height: DIGITS.height, fit: "cover" })
       .composite([{ input: Buffer.from(svg), blend: "dest-in" }]).png().toBuffer(),
     left, top: 0,

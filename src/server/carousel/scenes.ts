@@ -1,7 +1,7 @@
 // An offer's scene: the pictures its concept theme needs beyond the photos.
 //
-// A theme asks for them by its image fields (scene_photo, scene_subject,
-// scene_cutout, scene_digits), so a copied or edited theme keeps its scene.
+// A theme asks for them by its image fields (scene_cutout, scene_poster,
+// scene_object, scene_digits), so a copied or edited theme keeps its scene.
 // The scene has no texts and is shared by every language. It is made on the
 // design step, seen by a person, and approved with that step.
 
@@ -12,13 +12,15 @@ import { getUpload, putUpload } from "../uploads.js";
 import { measure, themeFields, type Offer, type Theme } from "./generations.js";
 import { GenerationError, type PhotoPlan } from "./generator.js";
 import type { ImageEditor } from "./image-editor.js";
-import { SCENE_SIZES, buildCutout, buildDigits, buildSkyScene, type Scene, type ScenePart } from "./scene-image.js";
+import { SCENE_SIZES, buildCutout, buildDigits, buildPoster, type Scene, type ScenePart } from "./scene-image.js";
 import { StepError, guardOpen, rowsOf, stepData, touch } from "./steps.js";
 
 const PARTS = Object.keys(SCENE_SIZES) as ScenePart[];
 
 /** Narrower photos would be visibly soft at the slide's 1080 px. */
 const MIN_WIDTH = 1000;
+
+const PAINTED_SKY = "Над домом мало неба, поэтому верх дорисовала нейросеть. Чтобы фото было целиком настоящим, выберите на шаге «Фото» обложку, где над крышей больше неба.";
 
 export interface Requirement {
   text: string;
@@ -34,6 +36,8 @@ export interface SceneView {
   requirements: Requirement[];
   parts: Scene["parts"];
   error: string | null;
+  /** Advice about the finished scene. */
+  note: string | null;
 }
 
 interface SceneRow { offer_id: string; signature: string; status: "generating" | "ready" | "failed"; data: string | null; error: string | null }
@@ -47,7 +51,7 @@ const usesAi = (parts: ScenePart[]) => parts.some((part) => part !== "scene_digi
 export function themeRequirements(fields: Set<string>): string[] {
   const parts = partsOf(fields);
   return [
-    ...(usesAi(parts) ? ["Обложка — фасад целиком, над крышей видно небо", `Фото обложки не уже ${MIN_WIDTH} px`] : []),
+    ...(usesAi(parts) ? [parts.some((part) => part === "scene_cutout") ? "Обложка — фасад целиком, над крышей видно небо" : "Обложка — дом целиком, крыша не обрезана", `Фото обложки не уже ${MIN_WIDTH} px`] : []),
     ...(parts.includes("scene_digits") ? ["Площадь — целое число от 10 до 9999 м²", "Фото в плане не меньше, чем цифр в площади"] : []),
     ...(fields.has("search_query") ? ["Указана локация", "Заполнены хотя бы два поля: площадь, комнаты, цена"] : []),
   ];
@@ -62,7 +66,7 @@ const plannedPhotos = (plan: PhotoPlan) => [...new Set([plan.cover, ...plan.pair
 /** The same list as themeRequirements, checked against the offer and its photo plan. */
 function checkRequirements(fields: Set<string>, offer: Offer, plan: PhotoPlan | null, coverWidth: number | null): Requirement[] {
   const digits = areaDigits(offer);
-  const facts = [offer.area_m2, offer.rooms, offer.price].filter((value) => value !== null).length;
+  const facts = [offer.area_m2, offer.rooms || null, offer.price].filter((value) => value !== null).length;
   const parts = partsOf(fields);
   const results: (boolean | null)[] = [
     ...(usesAi(parts) ? [null, coverWidth === null ? null : coverWidth >= MIN_WIDTH] : []),
@@ -77,7 +81,7 @@ function signatureOf(parts: ScenePart[], offer: Offer, plan: PhotoPlan) {
   const digits = parts.includes("scene_digits") ? areaDigits(offer) : null;
   return createHash("sha256").update(JSON.stringify({
     parts, cover: offer.photos[plan.cover],
-    ...(digits ? { digits, photos: plannedPhotos(plan).slice(0, digits.length).map((index) => offer.photos[index]) } : {}),
+    ...(digits ? { digits, photos: plannedPhotos(plan).map((index) => offer.photos[index]) } : {}),
   })).digest("hex");
 }
 
@@ -110,6 +114,7 @@ export async function readScene(db: Database, storage: Storage, offer: Offer, th
     requirements: checkRequirements(fields, offer, plan, coverWidth),
     parts: parseScene(row)?.parts ?? {},
     error: row?.status === "failed" ? row.error : null,
+    note: current && row.status === "ready" && parseScene(row)?.poster?.painted ? PAINTED_SKY : null,
   };
 }
 
@@ -180,22 +185,22 @@ async function make(storage: Storage, editor: ImageEditor | undefined, offer: Of
     return stored.data;
   };
   const files: Partial<Record<ScenePart, Buffer>> = {};
-  let skyline: number | null = null;
-  if (parts.includes("scene_photo") || parts.includes("scene_subject")) {
-    const sky = await buildSkyScene(editor!, await read(plan.cover));
-    files.scene_photo = sky.photo;
-    files.scene_subject = sky.subject;
-    skyline = sky.skyline;
-  }
+  let look: Scene["poster"];
   if (parts.includes("scene_cutout")) files.scene_cutout = await buildCutout(editor!, await read(plan.cover));
+  if (parts.includes("scene_poster") || parts.includes("scene_object")) {
+    const poster = await buildPoster(editor!, await read(plan.cover));
+    files.scene_poster = poster.photo;
+    files.scene_object = poster.object;
+    look = poster.look;
+  }
   if (parts.includes("scene_digits")) {
     const digits = areaDigits(offer)!;
-    files.scene_digits = await buildDigits(digits, await Promise.all(plannedPhotos(plan).slice(0, digits.length).map(read)));
+    files.scene_digits = await buildDigits(digits, await Promise.all(plannedPhotos(plan).map(read)));
   }
   const urls: Scene["parts"] = {};
   for (const part of parts) {
-    const [ext, type] = part === "scene_photo" ? ["jpg", "image/jpeg"] : ["webp", "image/webp"];
+    const [ext, type] = part === "scene_poster" ? ["jpg", "image/jpeg"] : ["webp", "image/webp"];
     urls[part] = await putUpload(storage, `scene-${crypto.randomUUID()}.${ext}`, files[part]!, type, `${offer.title}: ${part}`);
   }
-  return { parts: urls, skyline };
+  return { parts: urls, ...(look && { poster: look }) };
 }

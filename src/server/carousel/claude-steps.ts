@@ -47,6 +47,9 @@ const PhotoPlanSchema = z.object({
   notes: z.array(z.object({ photo: Index, note: z.string() })).describe("One short note for the cover, each paired photo and each dropped photo"),
 });
 const SlideTextsSchema = z.object(Object.fromEntries(SLIDE_FIELDS.map((field) => [field, z.string()])) as Record<(typeof SLIDE_FIELDS)[number], z.ZodString>);
+const Highlights = z.array(z.string()).describe("The property's strongest features, best first; empty when the offer names none");
+const Place = z.string().describe("The offer's location as the slide's language writes it");
+const Region = z.string().describe("What the place is like; empty when that is not known for certain");
 const CaptionSchema = z.object({
   caption: z.string(),
   hashtags: z.array(z.string()),
@@ -153,7 +156,7 @@ export function createClaudeStepGenerator({ client, model, effort = "high", libr
     },
 
     async texts(input: TextsStepInput): Promise<SlideTexts> {
-      const { offer, language, plan, limits, brand, notes, current, field, problems } = input;
+      const { offer, language, plan, limits, tagline, highlights, region, place, brand, notes, current, field, problems } = input;
       const shots = plan.notes.map(({ photo, note }) => `photo ${photo}: ${note}`).join("; ");
       const text = [
         `Language: ${language} (${LANGUAGE_NAMES[language]}). Brand: ${brand ?? "none"}.`,
@@ -161,12 +164,32 @@ export function createClaudeStepGenerator({ client, model, effort = "high", libr
         JSON.stringify(offer, null, 2),
         `Photos chosen: cover photo ${plan.cover}${shots ? ` (${shots})` : ""}.`,
         `Character limits: ${Object.entries(limits).map(([name, limit]) => `${name} ${limit}`).join(", ")}.`,
+        tagline
+          ? "Subline: a tagline. One short phrase on what living there offers, taken only from this offer's features and description, naming what the headline does not. No deal type, price, area, room count or location: other slides show them."
+          : "Subline: a meta line of facts.",
+        highlights
+          ? `Highlights: up to ${highlights.max} lines of at most ${highlights.length} characters, each one feature from the offer's features or description, written in ${LANGUAGE_NAMES[language]}. Choose what a buyer pays for (view, pool, terrace, parking), not fittings (tiles, glazing). Do not repeat the headline or the subline, nor the area, rooms, floor, price or location. Return an empty list when the offer names nothing suitable.`
+          : "",
+        place
+          ? `Place: the offer's "location" as ${LANGUAGE_NAMES[language]} writes it: the established name if there is one, otherwise transcribed into Cyrillic for Russian and left as it is for the other languages. Capitalise it properly. The same places in the same order, nothing added or left out.`
+          : "",
+        region
+          ? `Region: one or two sentences, at most ${region.length} characters, in ${LANGUAGE_NAMES[language]}, on what the place in "location" is like. Take it from the offer's description; beyond that only lasting, widely known facts about this very place that you are certain of (coast or mountains, the town it belongs to, its character). No distances, travel times, prices, statistics, superlatives, or names of businesses. Do not start with the place's name: it stands right above. Return an empty string when you are not certain which place it is or what it is like.`
+          : "",
         notes.trim() ? `Directions from the agent: ${notes.trim()}` : "",
         current && field
           ? `Current texts:\n${JSON.stringify(current, null, 2)}\n\nRewrite only "${field}"; return the other fields unchanged.`
           : current ? `The current texts, to improve on:\n${JSON.stringify(current, null, 2)}` : "",
       ].filter(Boolean).join("\n\n") + problemsText(problems);
-      return ask("texts", SlideTextsSchema, [{ type: "text", text }], { language, brand });
+      const schema = SlideTextsSchema.extend({ ...(highlights ? { highlights: Highlights } : {}), ...(place ? { place: Place } : {}), ...(region ? { region: Region } : {}) });
+      const { highlights: lines, region: about, place: name, ...texts } = await ask("texts", schema, [{ type: "text", text }], { language, brand }) as
+        Record<(typeof SLIDE_FIELDS)[number], string> & { highlights?: string[]; region?: string; place?: string };
+      return {
+        ...texts,
+        ...(lines ? { highlights: lines.map((line) => line.trim()).filter(Boolean).join("\n") } : {}),
+        ...(name === undefined ? {} : { place: name.trim() }),
+        ...(about === undefined ? {} : { region: about.trim() }),
+      };
     },
 
     async caption(input: CaptionStepInput): Promise<CaptionTexts> {
