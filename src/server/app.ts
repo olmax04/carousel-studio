@@ -14,6 +14,7 @@ import { newPageCanvas } from "../shared/page-background.js";
 import { mergeCanvas, readCanvas } from "../shared/canvas-merge.js";
 import type { CarouselGenerator, StepGenerator } from "./carousel/generator.js";
 import { mountCarouselRoutes } from "./carousel/routes.js";
+import { mountSlideRoutes } from "./carousel/slide-routes.js";
 import type { VidoroClient } from "./vidoro/client.js";
 import { mountVidoroRoutes } from "./vidoro/routes.js";
 
@@ -947,6 +948,7 @@ export function createServerApp({ db, storage, renderer, config, generator, step
   });
 
   mountCarouselRoutes(app, { db, storage, generator, stepGenerator, model: config.carouselModel, renderPage });
+  mountSlideRoutes(app, { db, renderPage });
   mountVidoroRoutes(app, { db, storage, vidoro });
 
   mountDiscovery(app, { title: "OpenDesign API", version: "1.0.0" });

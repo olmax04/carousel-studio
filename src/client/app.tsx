@@ -7,7 +7,7 @@ import { useRouter } from "./hooks/use-router";
 import { Editor } from "./components/editor";
 import { Home } from "./components/home";
 import { OffersList } from "./components/offers-list";
-import { OfferPage } from "./components/offer-page";
+import { OfferWizard } from "./components/wizard/offer-wizard";
 import { useFonts } from "./fonts";
 import { DragPreviews } from "./lib/drag-previews";
 import { useEffect, useMemo, useRef } from "preact/hooks";
@@ -73,7 +73,10 @@ export function App() {
   if (route.name === "offer-new" || route.name === "offer") {
     const offerId = route.name === "offer" ? route.id : null;
     const sourceId = offerId ? null : previewVidoroId(search);
-    return <OfferPage key={offerId ?? sourceId ?? "new"} offerId={offerId} sourceId={sourceId} navigate={navigate} />;
+    return (
+      <OfferWizard key={offerId ?? sourceId ?? "new"} offerId={offerId} step={route.name === "offer" ? route.step : null}
+        search={search} sourceId={sourceId} navigate={navigate} />
+    );
   }
 
   // Fabric measures text during construction. Load fonts before mounting any canvas.
