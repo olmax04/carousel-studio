@@ -11,12 +11,16 @@ export type Warning =
   | { code: "alt_texts_mismatch"; expected: number; actual: number }
   | { code: "banned_phrase"; field: string; phrase: string };
 
-/** The offer numbers a text may quote. */
+/** Where the numbers a text may quote come from: the offer's fields and its own wording. */
 export interface NumberFacts {
   price: number | null;
   area_m2: number | null;
   rooms: number | null;
   floor: string | null;
+  title?: string;
+  location?: string;
+  features?: string[];
+  description?: string;
 }
 
 export type Texts = Partial<Record<TextField, string>>;
@@ -48,17 +52,24 @@ function readings(written: string): number[] {
   return values;
 }
 
-/** A `number_not_in_offer` warning for every number in the texts that the offer does not have. */
+/**
+ * A `number_not_in_offer` warning for every number in the texts that the offer does not have.
+ * Numbers in the offer's wording ("800 m from the beach") count too, except in the price field:
+ * an old price left in the description must not pass there.
+ */
 export function numberWarnings(offer: NumberFacts, texts: Texts): Warning[] {
   const known = new Set<number>();
   for (const value of [offer.price, offer.area_m2, offer.rooms]) if (value !== null) known.add(value);
   for (const digits of offer.floor?.match(/\d+/g) ?? []) known.add(Number(digits));
+  const wording = [offer.title, offer.location, offer.description, ...(offer.features ?? [])].join("\n");
+  const described = new Set([...wording.matchAll(NUMBER)].flatMap(([value]) => readings(value)));
 
   const warnings: Warning[] = [];
   for (const field of TEXT_FIELDS) {
     const seen = new Set<string>();
+    const has = (reading: number) => known.has(reading) || (described.has(reading) && (field !== "price" || offer.price === null));
     for (const [value] of (texts[field] ?? "").matchAll(NUMBER)) {
-      if (seen.has(value) || readings(value).some((reading) => known.has(reading))) continue;
+      if (seen.has(value) || readings(value).some(has)) continue;
       seen.add(value);
       warnings.push({ code: "number_not_in_offer", field, value });
     }

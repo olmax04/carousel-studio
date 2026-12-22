@@ -222,6 +222,9 @@ export type Logo = Awaited<ReturnType<typeof brandLogo>>;
 /** The photo choice a carousel is built from (a whole-offer Plan or a step's PhotoPlan). */
 export type BuildPlan = Pick<Plan, "cover" | "pairs" | "cta_photo" | "dropped">;
 
+/** A title with its one- and two-letter words (s, na, с, и, w, of) tied to the next word, so no line ends on one. */
+export const bindShortWords = (title: string) => title.replace(/(?<![\p{L}\p{N}])(\p{L}{1,2}) (?=\S)/gu, "$1\u00a0");
+
 /** One carousel's pages: cover, the theme's other pages as they are, one gallery page per pair, cta. */
 export function buildCarousel(theme: Theme, offer: Pick<Offer, "contact"> & NumberFacts, plan: BuildPlan, texts: SlideTexts,
   photos: Photo[], logo: Logo): BuiltPages {
@@ -234,10 +237,10 @@ export function buildCarousel(theme: Theme, offer: Pick<Offer, "contact"> & Numb
   const common: Record<string, number> = { cover_photo: plan.cover, cta_photo: plan.cta_photo ?? plan.cover };
   const fill = (page: ThemePage, images: Record<string, number>) => {
     const values: Record<string, string> = {
-      headline: texts.headline,
+      headline: bindShortWords(texts.headline),
       subline: texts.subline,
       price: texts.price,
-      cta_title: texts.cta_title,
+      cta_title: bindShortWords(texts.cta_title),
       cta_button: texts.cta_button,
       contact: offer.contact,
       ...Object.fromEntries(Object.entries(images).map(([name, index]) => [name, photos[index].url])),

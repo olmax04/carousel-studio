@@ -8,6 +8,7 @@ import { crc32, deflateSync } from "node:zlib";
 import { createServerApp } from "../app";
 import { openDatabase } from "../db";
 import { createLocalStorage } from "../storage/local";
+import { bindShortWords } from "./generations";
 import type { CaptionStepInput, CaptionTexts, CarouselGenerator, Language, PhotoPlan, PhotosStepInput, SlideTexts, StepGenerator, TextsStepInput } from "./generator";
 
 // The approval flow through its routes: in-memory SQLite, local uploads and a
@@ -246,7 +247,7 @@ test("the whole flow: each step opens once the one before is approved, and the a
   assert.deepEqual(slides.data.slides, ["cover", "gallery", "gallery", "cta"]);
   const design = await json<{ pages: { title: string; canvas_json: string }[] }>("GET", `/api/designs/${slides.data.design_id}`);
   assert.equal(design.pages.length, 4);
-  assert.ok(design.pages[0].canvas_json.includes(TEXTS.sk.headline), "the cover carries the approved headline");
+  assert.ok(design.pages[0].canvas_json.includes(bindShortWords(TEXTS.sk.headline)), "the cover carries the approved headline");
   await approve(offer.id, "slides", "sk");
 
   await run(offer.id, "caption", "sk");

@@ -31,8 +31,8 @@ function faces(css: string): Face[] {
 const declares = (face: Face, char: string) =>
   face.ranges !== null && face.ranges.some(([start, end]) => char.codePointAt(0)! >= start && char.codePointAt(0)! <= end);
 
-test("every weight of Playfair Display and Inter in the render bundle covers Slovak, Polish and Russian letters through unicode-range", () => {
-  for (const family of ["Playfair Display", "Inter"]) {
+test("every weight of the theme fonts in the render bundle covers Slovak, Polish and Russian letters through unicode-range", () => {
+  for (const family of ["Playfair Display", "Inter", "Commissioner", "Spectral"]) {
     const css = fontCss[family];
     assert.ok(css, `${family} is bundled`);
     const all = faces(css);
