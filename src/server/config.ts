@@ -1,6 +1,8 @@
 // Server settings from the environment (.env in dev). See .env.example.
 
 import { localCrmOrigin } from "../shared/crm-embed.js";
+import type { Effort } from "./carousel/claude-steps.js";
+import { parseSkillRefs, type SkillRefs } from "./carousel/skills.js";
 
 type Env = Record<string, string | undefined>;
 
@@ -18,6 +20,10 @@ export interface Config {
   /** Unset: the carousel pipeline cannot generate (POST /api/offers/{id}/generate answers 503). */
   anthropicApiKey?: string;
   carouselModel: string;
+  /** Effort of the step generators (CAROUSEL_EFFORT, default high). */
+  carouselEffort: Effort;
+  /** Uploaded Agent Skills (CAROUSEL_SKILLS); unset: the skills' texts go in the prompt. */
+  carouselSkills?: SkillRefs;
   crmEmbedOrigin?: string;
   /** Unset: the VIDORO import is off (GET /api/vidoro/objects answers 503). */
   vidoro?: { apiUrl: string; organizationId?: string };
@@ -54,6 +60,14 @@ function vidoroConfig(env: Env) {
   return { apiUrl: value.replace(/\/+$/, ""), organizationId: env.VIDORO_ORGANIZATION_ID || undefined };
 }
 
+const EFFORTS: Effort[] = ["low", "medium", "high", "xhigh", "max"];
+
+function carouselEffort(env: Env): Effort {
+  const value = env.CAROUSEL_EFFORT || "high";
+  if (!(EFFORTS as string[]).includes(value)) throw new Error(`CAROUSEL_EFFORT must be one of ${EFFORTS.join(", ")}, got ${JSON.stringify(value)}.`);
+  return value as Effort;
+}
+
 export async function loadConfig(env: Env): Promise<Config> {
   const port = Number(env.PORT || 8787);
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error(`PORT must be a TCP port, got ${JSON.stringify(env.PORT)}.`);
@@ -67,7 +81,9 @@ export async function loadConfig(env: Env): Promise<Config> {
     renderer: { wsEndpoint: wsEndpoint(env) },
     openrouterApiKey: env.OPENROUTER_API_KEY || undefined,
     anthropicApiKey: env.ANTHROPIC_API_KEY || undefined,
-    carouselModel: env.CAROUSEL_MODEL || "claude-sonnet-5-5",
+    carouselModel: env.CAROUSEL_MODEL || "claude-opus-5-5",
+    carouselEffort: carouselEffort(env),
+    carouselSkills: parseSkillRefs(env.CAROUSEL_SKILLS),
     vidoro: vidoroConfig(env),
     crmEmbedOrigin: localCrmOrigin(env.VIDORO_CRM_EMBED_ORIGIN),
   };

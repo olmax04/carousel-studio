@@ -7,11 +7,12 @@ import type { Database } from "../db.js";
 import type { Storage } from "../storage/index.js";
 import { getUpload } from "../uploads.js";
 import {
-  CAPTION_FIELDS, SLIDE_FIELDS, type CaptionField, type CaptionTexts, type SlideField, type SlideTexts, type StepGenerator,
+  CAPTION_FIELDS, REWRITABLE_TEXTS, SLIDE_FIELDS, type CaptionField, type Language, type CaptionTexts, type RewritableText, type SlideTexts, type StepGenerator,
 } from "./generator.js";
 import { MAX_PHOTOS, loadTheme, type Offer } from "./generations.js";
 import { toOffer, type OfferRow } from "./routes.js";
 import { buildSlides, captionWarnings, slideTextWarnings, startStepRun, type RunOptions } from "./step-runs.js";
+import { requireScene } from "./scenes.js";
 import {
   CaptionTextsSchema, PhotoPrefsSchema, PhotosDataSchema, STEPS, SlideTextsSchema, StepError, approveStep, checkPhotoPlan, editStep, isPerLanguage,
   guardOpen, readSteps, rowsOf, stepData, type PhotosData, type SlidesData, type Step, type StepRow,
@@ -57,7 +58,7 @@ const stepErrors = {
 
 const GenerateBody = z.object({
   prefs: PhotoPrefsSchema.optional().describe("photos: a pinned cover and photos to leave out"),
-  field: z.enum([...SLIDE_FIELDS, ...CAPTION_FIELDS]).optional().describe("texts or caption: rewrite only this field"),
+  field: z.enum([...REWRITABLE_TEXTS, ...CAPTION_FIELDS]).optional().describe("texts or caption: rewrite only this field"),
 }).default({});
 
 export function mountStepRoutes(app: OpenAPIHono, { db, storage, generator, model }: StepRouteDeps) {
@@ -104,7 +105,9 @@ export function mountStepRoutes(app: OpenAPIHono, { db, storage, generator, mode
     },
     async design(offer) {
       if (offer.languages.length === 0) throw new StepError("languages: choose at least one language.", 400);
-      if (!await loadTheme(db, offer.theme_design_id)) throw new StepError("theme_design_id: the theme must be a template design with a cover page.", 400);
+      const theme = await loadTheme(db, offer.theme_design_id);
+      if (!theme) throw new StepError("theme_design_id: the theme must be a template design with a cover page.", 400);
+      await requireScene(db, storage, offer, theme);
       if (offer.brand_kit_id && !await db.get("SELECT id FROM brand_kits WHERE id = ?", [offer.brand_kit_id])) {
         throw new StepError("brand_kit_id: the brand kit no longer exists; choose another.", 400);
       }
@@ -173,13 +176,13 @@ export function mountStepRoutes(app: OpenAPIHono, { db, storage, generator, mode
       }
       if (step === "texts") {
         const texts = parsed(SlideTextsSchema, { ...stepData<SlideTexts>(current), ...body }) as SlideTexts;
-        return c.json(await editStep(db, offer, step, language, texts, slideTextWarnings(offer, texts)), 200);
+        return c.json(await editStep(db, offer, step, language, texts, slideTextWarnings(offer, texts, language as Language)), 200);
       }
       if (step === "caption") {
         const texts = parsed(CaptionTextsSchema, { ...stepData<CaptionTexts>(current), ...body }) as CaptionTexts;
         const rows = await db.atomic((tx) => rowsOf(tx, offer));
         const slides = stepData<SlidesData>(rows.find((row) => row.step === "slides" && row.language === language));
-        return c.json(await editStep(db, offer, step, language, texts, captionWarnings(offer, texts, slides?.slides.length ?? null)), 200);
+        return c.json(await editStep(db, offer, step, language, texts, captionWarnings(offer, texts, slides?.slides.length ?? null, language as Language)), 200);
       }
       throw new StepError(step === "slides"
         ? "The slides are edited in the editor; open the carousel's design."
@@ -224,8 +227,8 @@ export function mountStepRoutes(app: OpenAPIHono, { db, storage, generator, mode
       let options: RunOptions;
       if (step === "photos") options = { step, prefs: body.prefs };
       else if (step === "texts") {
-        if (field && !(SLIDE_FIELDS as readonly string[]).includes(field)) throw new StepError(`field: ${field} is not a slide text.`, 400);
-        options = { step, field: field as SlideField | undefined };
+        if (field && !(REWRITABLE_TEXTS as readonly string[]).includes(field)) throw new StepError(`field: ${field} is not a slide text.`, 400);
+        options = { step, field: field as RewritableText | undefined };
       } else {
         if (field && !(CAPTION_FIELDS as readonly string[]).includes(field)) throw new StepError(`field: ${field} is not part of the caption.`, 400);
         options = { step, field: field as CaptionField | undefined };

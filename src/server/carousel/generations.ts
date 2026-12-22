@@ -10,9 +10,12 @@ import { fillPages } from "../fields.js";
 import type { Storage } from "../storage/index.js";
 import { getUpload } from "../uploads.js";
 import { containFit, coverFit } from "./cover-fit.js";
-import { GenerationError, type CarouselGenerator, type Language, type OfferFacts, type Plan, type PlanTexts, type SlideTexts, type TextField, SLIDE_FIELDS } from "./generator.js";
-import { TEXT_LIMITS, lengthWarnings, numberWarnings, safeZoneWarnings, type NumberFacts, type Warning } from "./quality.js";
-import { roleOf } from "./themes.js";
+import { GenerationError, type CarouselGenerator, type Language, type OfferFacts, type Plan, type PlanTexts, type SlideTexts, type ExtraText, type TextField, EXTRA_TEXTS, SLIDE_FIELDS } from "./generator.js";
+import { TEXT_LIMITS, lengthWarnings, numberWarnings, safeZoneWarnings, type Warning } from "./quality.js";
+import { SCENE_SIZES, type Scene, type ScenePart } from "./scene-image.js";
+import { factTexts, fitValue, standBehind } from "./scene-texts.js";
+import { isDetails, isExtra, isFacts, roleOf, skyOf } from "./themes.js";
+import { measureTone, type Tone } from "./tone.js";
 
 /** The generator sees at most this many photos; an offer with more cannot be generated. */
 export const MAX_PHOTOS = 20;
@@ -23,6 +26,7 @@ const PHOTO_CONCURRENCY = 4;
 
 export interface Offer extends OfferFacts {
   id: string;
+  rooms_unit: "rooms" | "bedrooms";
   photos: string[];
   languages: Language[];
   theme_design_id: string;
@@ -35,7 +39,7 @@ export interface Offer extends OfferFacts {
 /** The facts handed to a generator, without the offer's ids and settings. */
 export const factsOf = (offer: Offer): OfferFacts => ({
   kind: offer.kind, title: offer.title, location: offer.location, price: offer.price, currency: offer.currency,
-  area_m2: offer.area_m2, rooms: offer.rooms, floor: offer.floor, features: offer.features,
+  area_m2: offer.area_m2, rooms: offer.rooms || null, rooms_unit: offer.rooms_unit ?? "rooms", floor: offer.floor, features: offer.features,
   description: offer.description, cta: offer.cta, contact: offer.contact,
 });
 
@@ -67,6 +71,7 @@ export async function failInterruptedGenerations(db: Database): Promise<void> {
   const message = "The server restarted before this generation finished. Start it again.";
   await db.run("UPDATE generations SET status = 'failed', error = ?, finished_at = datetime('now') WHERE status IN ('queued', 'running')", [message]);
   await db.run("UPDATE offer_steps SET status = 'failed', error = ?, updated_at = datetime('now') WHERE status = 'generating'", [message]);
+  await db.run("UPDATE offer_scenes SET status = 'failed', error = ? WHERE status = 'generating'", ["Сервер перезапустился, пока сцена создавалась. Создайте её ещё раз."]);
 }
 
 /**
@@ -98,6 +103,21 @@ type Node = Record<string, unknown>;
 const fieldNameOf = (object: Node) => (typeof object.fieldName === "string" ? object.fieldName.trim() : "");
 const isImage = (object: Node) => String(object.type).toLowerCase() === "image";
 
+/** The names of the pages' fields, groups included. */
+export function themeFields(pages: { canvas_json: string }[]): Set<string> {
+  const names = new Set<string>();
+  const queue = pages.flatMap((page) => readCanvas(page.canvas_json).objects as Node[]);
+  for (let i = 0; i < queue.length; i++) {
+    if (fieldNameOf(queue[i])) names.add(fieldNameOf(queue[i]));
+    if (Array.isArray(queue[i].objects)) queue.push(...(queue[i].objects as Node[]));
+  }
+  return names;
+}
+
+/** The optional texts a theme with these fields shows. */
+export const extraTexts = (fields: Set<string>): ExtraText[] =>
+  EXTRA_TEXTS.filter((name) => (name === "place" ? fields.has("location") || fields.has("search_query") : fields.has(name)));
+
 /** Whether any object on the page (groups included) is an image field with this name. */
 function hasImageField(canvasJson: string, name: string) {
   const queue: Node[] = [...(readCanvas(canvasJson).objects as Node[])];
@@ -119,12 +139,12 @@ function galleryPairs(pages: ThemePage[], photoCount: number) {
   return Math.min(4, Math.max(0, Math.floor((photoCount - 1 - ctaPhoto) / 2)));
 }
 
-/** The slides in the order buildCarousel makes them, "gallery" standing for one page per pair. */
+/** The slides a theme asks for, in order, "gallery" standing for one page per pair; BuiltPages.kinds has the ones really built. */
 export function slideOrder(pages: ThemePage[]) {
   const has = (role: string) => pages.some((page) => roleOf(page.title) === role);
   return [
     "cover",
-    ...pages.filter((page) => roleOf(page.title) === null).map((page) => page.title),
+    ...pages.filter((page) => isExtra(page.title)).map((page) => page.title),
     ...(has("gallery") ? ["gallery"] : []),
     ...(has("cta") ? ["cta"] : []),
   ];
@@ -214,6 +234,8 @@ export function validatePlan(plan: Plan, photoCount: number, languages: Language
 
 export interface BuiltPages {
   pages: { title: string; canvas_json: string }[];
+  /** What each page is: "cover", an extra page's title, "gallery" or "cta". */
+  kinds: string[];
   warnings: Warning[];
 }
 
@@ -222,22 +244,55 @@ export type Logo = Awaited<ReturnType<typeof brandLogo>>;
 /** The photo choice a carousel is built from (a whole-offer Plan or a step's PhotoPlan). */
 export type BuildPlan = Pick<Plan, "cover" | "pairs" | "cta_photo" | "dropped">;
 
-/** One carousel's pages: cover, the theme's other pages as they are, one gallery page per pair, cta. */
-export function buildCarousel(theme: Theme, offer: Pick<Offer, "contact"> & NumberFacts, plan: BuildPlan, texts: SlideTexts,
-  photos: Photo[], logo: Logo): BuiltPages {
+/** How the photos behind the cover's and the cta's title look. */
+export interface Tones { cover?: Tone; cta?: Tone }
+
+/** The title of a sky page (on the cover, with its subline) ends above this line. */
+const TITLE_SKY = { cover: 380, cta: 340 };
+/** Only a sky deep enough to need next to no shade: a darkened band over a bright one looks dirty. */
+const MOST_SHADE = 0.15;
+
+/** Measures only what the theme makes use of. */
+export async function tonesOf(storage: Storage, theme: Theme, plan: BuildPlan, photos: Photo[]): Promise<Tones> {
+  const tone = async (role: "cover" | "cta", index: number) => {
+    if (!theme.pages.some((page) => skyOf(page.title) === role)) return undefined;
+    const stored = await getUpload(storage, photos[index].url.slice("/api/uploads/".length));
+    return stored ? measureTone(stored.data) : undefined;
+  };
+  const [cover, cta] = await Promise.all([tone("cover", plan.cover), tone("cta", plan.cta_photo ?? plan.cover)]);
+  return { cover, cta };
+}
+
+/** A title with its one- and two-letter words (s, na, с, и, w, of) tied to the next word, so no line ends on one. */
+export const bindShortWords = (title: string) => title.replace(/(?<![\p{L}\p{N}])(\p{L}{1,2}) (?=\S)/gu, "$1\u00a0");
+
+/**
+ * One carousel's pages: cover, the theme's other pages (facts and details filled, the rest as they are),
+ * one gallery page per pair the details page has not taken, cta.
+ * `scene` fills the picture fields of a concept theme (scenes.ts); null for the others.
+ */
+export function buildCarousel(theme: Theme, offer: OfferFacts, language: Language, plan: BuildPlan, texts: SlideTexts,
+  photos: Photo[], logo: Logo, scene: Scene | null = null, tones: Tones = {}): BuiltPages {
   const byRole = (role: string) => theme.pages.find((page) => roleOf(page.title) === role);
   const cover = byRole("cover")!;
   const gallery = byRole("gallery");
   const cta = byRole("cta");
-  const extras = theme.pages.filter((page) => roleOf(page.title) === null);
+  const extras = theme.pages.filter((page) => isExtra(page.title));
 
+  const facts: Record<string, string> = {
+    ...factTexts({ ...offer, location: texts.place?.trim() || offer.location }, language, texts.price),
+    highlights: (texts.highlights ?? "").split("\n").map((line) => line.trim()).filter(Boolean).join("\n"),
+    region: bindShortWords((texts.region ?? "").trim()),
+  };
   const common: Record<string, number> = { cover_photo: plan.cover, cta_photo: plan.cta_photo ?? plan.cover };
-  const fill = (page: ThemePage, images: Record<string, number>) => {
+  const fill = (page: ThemePage, images: Record<string, number>, tone?: Tone) => {
     const values: Record<string, string> = {
-      headline: texts.headline,
-      subline: texts.subline,
+      ...facts,
+      ...scene?.parts,
+      headline: bindShortWords(texts.headline),
+      subline: bindShortWords(texts.subline),
       price: texts.price,
-      cta_title: texts.cta_title,
+      cta_title: bindShortWords(texts.cta_title),
       cta_button: texts.cta_button,
       contact: offer.contact,
       ...Object.fromEntries(Object.entries(images).map(([name, index]) => [name, photos[index].url])),
@@ -248,7 +303,21 @@ export function buildCarousel(theme: Theme, offer: Pick<Offer, "contact"> & Numb
     const fit = (objects: Node[]): Node[] => objects.flatMap((object) => {
       const name = fieldNameOf(object);
       if (name === "logo" && !logo) return [];
+      // A fact the offer does not have leaves no empty line, and takes its "-icon" and "-back" objects along;
+      // "-else" objects are the layout without it.
+      if (facts[name] === "") return [];
+      const [, owner, part] = /^(.+)-(icon|back|else)(?:-\d+)?$/.exec(String(object.layerId)) ?? [];
+      if (owner && Object.hasOwn(facts, owner) && (facts[owner] === "") !== (part === "else")) return [];
       let out = object;
+      if (object.layerId === "sky-shade" && tone) out = { ...object, opacity: tone.shade };
+      if (object.layerId === "ground" && scene?.poster) out = { ...object, fill: scene.poster.ground };
+      if (object.layerId === "hints" && scene?.poster) out = { ...object, height: Math.max(150, Math.min(300, scene.poster.line - Number(object.top))) };
+      if (name === "status_word" && scene?.poster) out = standBehind(object, facts[name], scene.poster.line);
+      if (/^fact_\d_value$/.test(name)) out = fitValue(object, facts[name]);
+      if (isImage(object) && scene?.parts[name as ScenePart]) {
+        const size = SCENE_SIZES[name as ScenePart];
+        out = coverFit(object, size.width, size.height);
+      }
       if (isImage(object) && Object.hasOwn(images, name)) out = coverFit(object, photos[images[name]].width, photos[images[name]].height);
       else if (isImage(object) && name === "logo" && logo?.size) out = containFit(object, logo.size.width, logo.size.height);
       if (Array.isArray(out.objects)) out = { ...out, objects: fit(out.objects as Node[]) };
@@ -258,12 +327,33 @@ export function buildCarousel(theme: Theme, offer: Pick<Offer, "contact"> & Numb
     return { title: page.title, canvas_json: JSON.stringify({ ...canvas, objects: fit(canvas.objects) }) };
   };
 
-  const pages = [
-    fill(cover, common),
-    ...extras.map((page) => ({ title: page.title, canvas_json: page.canvas_json })),
-    ...(gallery ? plan.pairs.map(([left, right]) => fill(gallery, { ...common, left_photo: left, right_photo: right })) : []),
-    ...(cta ? [fill(cta, common)] : []),
+  const pairs = [...plan.pairs];
+  const withPair = (page: ThemePage, [left, right]: [number, number]) => fill(page, { ...common, left_photo: left, right_photo: right });
+  const extra = (page: ThemePage) => {
+    if (isDetails(page.title)) {
+      const pair = pairs.shift();
+      return pair ? [withPair(page, pair)] : [];
+    }
+    if (isFacts(page.title)) {
+      const shown = [...themeFields([page])].filter((name) => name.startsWith("fact_") || name === "highlights");
+      // It may share the pair the details page takes next, each showing one photo of it; without a pair it shows the cover.
+      return shown.some((name) => facts[name]) ? [withPair(page, pairs[0] ?? [plan.cover, plan.cover])] : [];
+    }
+    return [{ title: page.title, canvas_json: page.canvas_json }];
+  };
+  /** The page of the role, or the one with the title in the sky where the photo has room for it. */
+  const titled = (role: "cover" | "cta", page: ThemePage) => {
+    const tone = tones[role];
+    const sky = tone && tone.calm >= TITLE_SKY[role] && tone.shade <= MOST_SHADE ? theme.pages.find((other) => skyOf(other.title) === role) : undefined;
+    return sky ? { ...fill(sky, common, tone), title: page.title } : fill(page, common);
+  };
+  const slides = [
+    { kind: "cover", page: titled("cover", cover) },
+    ...extras.flatMap(extra).map((page) => ({ kind: page.title, page })),
+    ...(gallery ? pairs.map((pair) => ({ kind: "gallery", page: withPair(gallery, pair) })) : []),
+    ...(cta ? [{ kind: "cta", page: titled("cta", cta) }] : []),
   ];
+  const pages = slides.map(({ page }) => page);
 
   const written: Partial<Record<TextField, string>> = Object.fromEntries(SLIDE_FIELDS.map((field) => [field, texts[field]]));
   const warnings: Warning[] = [
@@ -272,7 +362,7 @@ export function buildCarousel(theme: Theme, offer: Pick<Offer, "contact"> & Numb
     ...safeZoneWarnings(pages.map((page) => readCanvas(page.canvas_json) as { objects: Node[] }), theme.width),
     ...(plan.dropped.length ? [{ code: "photos_dropped" as const, count: plan.dropped.length }] : []),
   ];
-  return { pages, warnings };
+  return { pages, kinds: slides.map(({ kind }) => kind), warnings };
 }
 
 interface Built extends BuiltPages {
@@ -304,9 +394,9 @@ async function runGeneration({ db, storage, generator }: GenerationDeps, offer: 
     // Everything is built before anything is written, so a failure leaves no half carousel.
     const built: Built[] = languages.map((language) => {
       const texts = plan.languages.find((entry) => entry.language === language)!;
-      const { pages, warnings } = buildCarousel(theme, offer, plan, texts, photos, logo);
+      const { pages, kinds, warnings } = buildCarousel(theme, offer, language, plan, texts, photos, logo);
       return {
-        language, texts, pages,
+        language, texts, pages, kinds,
         warnings: [
           ...warnings,
           ...numberWarnings(offer, { caption: texts.caption }),

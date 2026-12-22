@@ -57,16 +57,31 @@ async function carouselConfig(env: Record<string, string>) {
   return (await loadConfig(env)) as Awaited<ReturnType<typeof loadConfig>> & { anthropicApiKey?: string; carouselModel?: string };
 }
 
-test("ANTHROPIC_API_KEY and CAROUSEL_MODEL are read from the environment, empty counts as missing, and the model defaults to claude-sonnet-5-5", async () => {
-  const set = await carouselConfig({ ANTHROPIC_API_KEY: "sk-ant-test", CAROUSEL_MODEL: "claude-opus-5-5" });
+test("ANTHROPIC_API_KEY and CAROUSEL_MODEL are read from the environment, empty counts as missing, and the model defaults to claude-opus-5-5", async () => {
+  const set = await carouselConfig({ ANTHROPIC_API_KEY: "sk-ant-test", CAROUSEL_MODEL: "claude-sonnet-5-5" });
   assert.equal(set.anthropicApiKey, "sk-ant-test");
-  assert.equal(set.carouselModel, "claude-opus-5-5");
+  assert.equal(set.carouselModel, "claude-sonnet-5-5");
 
   for (const env of [{}, { ANTHROPIC_API_KEY: "", CAROUSEL_MODEL: "" }] as Record<string, string>[]) {
     const unset = await carouselConfig(env);
     assert.equal(unset.anthropicApiKey, undefined, `no key from ${JSON.stringify(env)}`);
-    assert.equal(unset.carouselModel, "claude-sonnet-5-5", `default model from ${JSON.stringify(env)}`);
+    assert.equal(unset.carouselModel, "claude-opus-5-5", `default model from ${JSON.stringify(env)}`);
   }
+});
+
+test("CAROUSEL_EFFORT defaults to high and must be a known level; CAROUSEL_SKILLS is read as name=skill_id@version entries", async () => {
+  assert.equal((await loadConfig({})).carouselEffort, "high");
+  assert.equal((await loadConfig({ CAROUSEL_EFFORT: "xhigh" })).carouselEffort, "xhigh");
+  await assert.rejects(async () => loadConfig({ CAROUSEL_EFFORT: "extreme" }), /CAROUSEL_EFFORT/);
+
+  assert.equal((await loadConfig({})).carouselSkills, undefined);
+  const skills = (await loadConfig({ CAROUSEL_SKILLS: "listing-slide-copy=skill_01abc@skver_01def, brand-voice=skill_02@skver_02" })).carouselSkills;
+  assert.deepEqual(skills, {
+    "listing-slide-copy": { skill_id: "skill_01abc", version: "skver_01def" },
+    "brand-voice": { skill_id: "skill_02", version: "skver_02" },
+  });
+  await assert.rejects(async () => loadConfig({ CAROUSEL_SKILLS: "listing-slide-copy=skill_01abc" }), /CAROUSEL_SKILLS/);
+  await assert.rejects(async () => loadConfig({ CAROUSEL_SKILLS: "unknown-skill=skill_1@skver_1" }), /no skill "unknown-skill"/);
 });
 
 // The VIDORO import's settings: the API base URL and an optional organization.

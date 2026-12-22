@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -6,9 +7,9 @@ import test, { type TestContext } from "node:test";
 import { crc32, deflateSync } from "node:zlib";
 import { VIDORO_LIGHT_THEME_ID, VIDORO_THEME_ID } from "../shared/carousel-theme-ids";
 import { createServerApp } from "./app";
-import { failInterruptedGenerations } from "./carousel/generations";
+import { bindShortWords, failInterruptedGenerations } from "./carousel/generations";
 import { GenerationError, type CarouselGenerator, type GenerationInput, type Language, type Plan, type PlanTexts } from "./carousel/generator";
-import { LIMESTONE_THEME_ID, OBSIDIAN_THEME_ID } from "./carousel/luxury-themes";
+import { LIMESTONE_THEME_ID, OBSIDIAN_THEME_ID } from "./carousel/vidoro-themes";
 import { ROCS_OFFER_ID, ROCS_SIGNATURE_ID } from "./carousel/rocs-themes";
 import { seedThemes } from "./carousel/themes";
 import { openDatabase } from "./db";
@@ -411,6 +412,29 @@ test("the Estate theme is seeded at startup as a 1080×1350 cover/gallery/cta th
   assert.deepEqual(headlines.map((object) => object.text), ["Moja verzia"]);
 });
 
+test("a built-in theme still as first shipped is replaced by the current one on the next start; an edited one is not", async (t) => {
+  const { db } = await startApp(t);
+  await seedThemes(db);
+  const read = async () => (await db.query<{ canvas_json: string }>("SELECT canvas_json FROM pages WHERE design_id = 'theme-estate' ORDER BY sort_order"))
+    .map((page) => page.canvas_json);
+  const current = await read();
+  const old = current.map((_, index) => JSON.stringify({ background: "#000000", objects: [], version: String(index) }));
+  for (const [index, canvas] of old.entries()) {
+    await db.run("UPDATE pages SET canvas_json = ? WHERE design_id = 'theme-estate' AND sort_order = ?", [canvas, index]);
+  }
+
+  await seedThemes(db);
+  assert.deepEqual(await read(), old, "an unknown version is the user's");
+
+  await seedThemes(db, { "theme-estate": createHash("sha256").update(old.join("\n")).digest("hex") });
+  assert.deepEqual(await read(), current, "the shipped version is upgraded");
+});
+
+test("bindShortWords ties one- and two-letter words to the next one and leaves numbers and longer words alone", () => {
+  assert.equal(bindShortWords("Квартира с балконом и видом на Дунай"), "Квартира с\u00a0балконом и\u00a0видом на\u00a0Дунай");
+  assert.equal(bindShortWords("Byt v Ružinove, 85 m² s balkónom"), "Byt v\u00a0Ružinove, 85 m² s\u00a0balkónom");
+});
+
 const TEXT_TYPES = new Set(["text", "i-text", "itext", "textbox"]);
 const isText = (object: FabricObject) => TEXT_TYPES.has(String(object.type).toLowerCase());
 const isImage = (object: FabricObject) => String(object.type).toLowerCase() === "image";
@@ -422,8 +446,8 @@ function span(position: unknown, size: unknown, scale: unknown, origin: unknown,
   return [start, start + length];
 }
 
-const NATIVE_WORDMARK_THEMES = new Set([LIMESTONE_THEME_ID, OBSIDIAN_THEME_ID, ROCS_SIGNATURE_ID, ROCS_OFFER_ID]);
-for (const theme of ["Estate", VIDORO_THEME_ID, VIDORO_LIGHT_THEME_ID, ...NATIVE_WORDMARK_THEMES]) {
+const NATIVE_WORDMARK_THEMES = new Set([VIDORO_THEME_ID, VIDORO_LIGHT_THEME_ID, LIMESTONE_THEME_ID, OBSIDIAN_THEME_ID, ROCS_SIGNATURE_ID, ROCS_OFFER_ID]);
+for (const theme of ["Estate", ...NATIVE_WORDMARK_THEMES]) {
   test(`${theme}: text fits the 80 px safe zone; layer IDs are unique and pipeline fields exist`, async (t) => {
     const { db, json } = await startApp(t);
     await seedThemes(db);
@@ -454,7 +478,7 @@ for (const theme of ["Estate", VIDORO_THEME_ID, VIDORO_LIGHT_THEME_ID, ...NATIVE
 
     const required: Record<string, { text: string[]; image: string[] }> = {
       cover: { text: ["headline", "subline", "price"], image: ["cover_photo", "logo"] },
-      gallery: { text: [], image: ["left_photo", "right_photo", "logo"] },
+      gallery: { text: [], image: ["left_photo", "right_photo"] },
       cta: { text: ["cta_title", "cta_button"], image: ["cta_photo", "logo"] },
     };
     for (const [role, fields] of Object.entries(required)) {
@@ -530,10 +554,10 @@ test("a finished generation leaves one draft carousel per language, built from t
     assert.equal(pages.length, 4, `${lang}: 4 pages`);
     const [cover, firstPair, secondPair, cta] = pages;
 
-    assert.equal(only(cover, "headline").text, texts.headline, `${lang} headline`);
+    assert.equal(only(cover, "headline").text, bindShortWords(texts.headline), `${lang} headline`);
     assert.equal(only(cover, "subline").text, texts.subline, `${lang} subline`);
     assert.equal(only(cover, "price").text, texts.price, `${lang} price`);
-    assert.equal(only(cta, "cta_title").text, texts.cta_title, `${lang} cta_title`);
+    assert.equal(only(cta, "cta_title").text, bindShortWords(texts.cta_title), `${lang} cta_title`);
     assert.equal(only(cta, "cta_button").text, texts.cta_button, `${lang} cta_button`);
 
     const photos: [FabricObject, FabricObject, number, string][] = [

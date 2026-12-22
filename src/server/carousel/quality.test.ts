@@ -28,6 +28,18 @@ test("numbers quoted from the offer pass in any spelling, and a number the offer
   ]);
 });
 
+test("a number from the offer's own wording passes, but an old price from the description does not pass as the price", () => {
+  const offer: NumberFacts = {
+    ...OFFER, title: "Villa 7", features: ["2 parking spaces"],
+    description: "Just 800 meters from the beach, on a 4,500 sq.m. plot. Previously 270,000 €.",
+  };
+  assert.deepEqual(numberWarnings(offer, { headline: "Vila 7", subline: "800 m od pláže, pozemok 4 500 m², 2 parkovacie miesta", price: "250 000 €" }), []);
+  assert.deepEqual(numberWarnings(offer, { subline: "900 m od pláže", price: "270 000 €" }), [
+    { code: "number_not_in_offer", field: "subline", value: "900" },
+    { code: "number_not_in_offer", field: "price", value: "270 000" },
+  ]);
+});
+
 test("a text longer than its field's limit is flagged as too long, and a text exactly at the limit is not", () => {
   const limits = { headline: 40, caption: 300 };
   assert.deepEqual(lengthWarnings({ headline: "x".repeat(41), caption: "Krátky popis." }, limits), [

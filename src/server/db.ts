@@ -24,10 +24,12 @@ export interface SyncDatabase {
  * Columns added after a table first shipped. schema.sql only creates what is
  * missing (IF NOT EXISTS), so an older database gets them here.
  */
-const ADDED_COLUMNS: [table: string, column: string, definition: string][] = [
+const ADDED_COLUMNS: [table: string, column: string, definition: string, backfill?: string][] = [
   ["offers", "format", "TEXT NOT NULL DEFAULT '4:5'"],
   ["offers", "seamless", "INTEGER NOT NULL DEFAULT 0"],
   ["offers", "notes", "TEXT NOT NULL DEFAULT ''"],
+  ["offers", "rooms_unit", "TEXT NOT NULL DEFAULT 'rooms'",
+    "UPDATE offers SET rooms_unit = 'bedrooms' WHERE id IN (SELECT offer_id FROM vidoro_imports)"],
   ["generations", "step", "TEXT"],
   ["generations", "language", "TEXT"],
 ];
@@ -43,9 +45,11 @@ export async function openDatabase(path: string): Promise<Database> {
   db.exec("PRAGMA foreign_keys = ON");
   if (path !== ":memory:") db.exec("PRAGMA journal_mode = WAL");
   db.exec(await readFile("schema.sql", "utf8"));
-  for (const [table, column, definition] of ADDED_COLUMNS) {
+  for (const [table, column, definition, backfill] of ADDED_COLUMNS) {
     const columns = db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[];
-    if (!columns.some((existing) => existing.name === column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+    if (columns.some((existing) => existing.name === column)) continue;
+    db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+    if (backfill) db.exec(backfill);
   }
   const sync: SyncDatabase = {
     query<T>(sql: string, params: unknown[] = []) {

@@ -1,25 +1,33 @@
 // Quality gates run on every built carousel. They only warn, never block.
 
-import type { TextField } from "./generator.js";
+import bannedPhrases from "../../../skills/anti-slop-editor/banned-phrases.json";
+import type { ExtraText, Language, TextField } from "./generator.js";
 
 export type Warning =
-  | { code: "number_not_in_offer"; field: TextField; value: string }
-  | { code: "text_too_long"; field: TextField; length: number; limit: number }
+  | { code: "number_not_in_offer"; field: CheckedField; value: string }
+  | { code: "text_too_long"; field: CheckedField; length: number; limit: number }
   | { code: "outside_safe_zone"; page: number; layerId: string }
   | { code: "photos_dropped"; count: number }
-  | { code: "alt_texts_mismatch"; expected: number; actual: number };
+  | { code: "alt_texts_mismatch"; expected: number; actual: number }
+  | { code: "banned_phrase"; field: string; phrase: string };
 
-/** The offer numbers a text may quote. */
+/** Where the numbers a text may quote come from: the offer's fields and its own wording. */
 export interface NumberFacts {
   price: number | null;
   area_m2: number | null;
   rooms: number | null;
   floor: string | null;
+  title?: string;
+  location?: string;
+  features?: string[];
+  description?: string;
 }
 
-export type Texts = Partial<Record<TextField, string>>;
+/** Every text that is checked; the extra ones belong to the step-by-step flow only. */
+type CheckedField = TextField | ExtraText;
+export type Texts = Partial<Record<CheckedField, string>>;
 
-const TEXT_FIELDS: TextField[] = ["headline", "subline", "price", "cta_title", "cta_button", "caption"];
+const TEXT_FIELDS: CheckedField[] = ["headline", "subline", "price", "cta_title", "cta_button", "highlights", "place", "region", "caption"];
 
 /** Character limits the generator is asked to keep, sized for the Estate theme. */
 export const TEXT_LIMITS: Record<TextField, number> = {
@@ -46,17 +54,24 @@ function readings(written: string): number[] {
   return values;
 }
 
-/** A `number_not_in_offer` warning for every number in the texts that the offer does not have. */
+/**
+ * A `number_not_in_offer` warning for every number in the texts that the offer does not have.
+ * Numbers in the offer's wording ("800 m from the beach") count too, except in the price field:
+ * an old price left in the description must not pass there.
+ */
 export function numberWarnings(offer: NumberFacts, texts: Texts): Warning[] {
   const known = new Set<number>();
   for (const value of [offer.price, offer.area_m2, offer.rooms]) if (value !== null) known.add(value);
   for (const digits of offer.floor?.match(/\d+/g) ?? []) known.add(Number(digits));
+  const wording = [offer.title, offer.location, offer.description, ...(offer.features ?? [])].join("\n");
+  const described = new Set([...wording.matchAll(NUMBER)].flatMap(([value]) => readings(value)));
 
   const warnings: Warning[] = [];
   for (const field of TEXT_FIELDS) {
     const seen = new Set<string>();
+    const has = (reading: number) => known.has(reading) || (described.has(reading) && (field !== "price" || offer.price === null));
     for (const [value] of (texts[field] ?? "").matchAll(NUMBER)) {
-      if (seen.has(value) || readings(value).some((reading) => known.has(reading))) continue;
+      if (seen.has(value) || readings(value).some(has)) continue;
       seen.add(value);
       warnings.push({ code: "number_not_in_offer", field, value });
     }
@@ -65,7 +80,7 @@ export function numberWarnings(offer: NumberFacts, texts: Texts): Warning[] {
 }
 
 /** A `text_too_long` warning for every text longer than its field's limit. */
-export function lengthWarnings(texts: Texts, limits: Partial<Record<TextField, number>>): Warning[] {
+export function lengthWarnings(texts: Texts, limits: Partial<Record<CheckedField, number>>): Warning[] {
   const warnings: Warning[] = [];
   for (const field of TEXT_FIELDS) {
     const text = texts[field];
@@ -93,5 +108,21 @@ export function safeZoneWarnings(pages: { objects: Record<string, unknown>[] }[]
       }
     }
   });
+  return warnings;
+}
+
+/** Stock phrases per language, shared with the anti-slop-editor skill. */
+export const BANNED_PHRASES: Record<Language, string[]> = bannedPhrases;
+
+/** A `banned_phrase` warning for every stock phrase (skills/anti-slop-editor/banned-phrases.json) found in a text. */
+export function slopWarnings(language: Language, texts: Record<string, string | string[] | undefined>): Warning[] {
+  const phrases = BANNED_PHRASES[language] ?? [];
+  const warnings: Warning[] = [];
+  for (const [field, value] of Object.entries(texts)) {
+    const text = (Array.isArray(value) ? value.join("\n") : value ?? "").toLocaleLowerCase(language);
+    for (const phrase of phrases) {
+      if (text.includes(phrase.toLocaleLowerCase(language))) warnings.push({ code: "banned_phrase", field, phrase });
+    }
+  }
   return warnings;
 }

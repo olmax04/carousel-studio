@@ -67,6 +67,7 @@ export function toOfferFields(offer: VidoroOffer) {
     currency: currency(offer),
     area_m2: positive(offer.areaM2),
     rooms: beds(offer),
+    rooms_unit: "bedrooms" as const,
     floor: null as string | null,
     features: (Array.isArray(offer.features) ? offer.features : [])
       .filter((feature): feature is string => typeof feature === "string")

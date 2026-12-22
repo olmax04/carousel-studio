@@ -40,6 +40,14 @@ import "@fontsource/source-sans-pro/600.css";
 import "@fontsource/source-sans-pro/700.css";
 import "@fontsource/merriweather/400.css";
 import "@fontsource/merriweather/700.css";
+import "@fontsource/commissioner/400.css";
+import "@fontsource/commissioner/500.css";
+import "@fontsource/commissioner/600.css";
+import "@fontsource/commissioner/700.css";
+import "@fontsource/spectral/400.css";
+import "@fontsource/spectral/500.css";
+import "@fontsource/spectral/600.css";
+import "@fontsource/spectral/700.css";
 import { useEffect, useState } from "preact/hooks";
 import { api } from "./api";
 import type { CustomFont } from "./types";
@@ -56,6 +64,8 @@ const FAMILIES: Record<string, number[]> = {
   Raleway: [400, 500, 600],
   "Source Sans Pro": [400, 600, 700],
   Merriweather: [400, 700],
+  Commissioner: [400, 500, 600, 700],
+  Spectral: [400, 500, 600, 700],
 };
 
 /** The bundled canvas fonts. Imported fonts are offered alongside these. */

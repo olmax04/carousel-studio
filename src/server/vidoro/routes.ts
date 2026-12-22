@@ -207,10 +207,10 @@ export function mountVidoroRoutes(app: OpenAPIHono, { db, storage, vidoro }: Vid
         const photos = downloaded && (downloaded.photos.length > 0 || sources.length === 0) ? downloaded.photos : null;
         const before = await db.get<OfferRow>("SELECT * FROM offers WHERE id = ?", [existing.offer_id]);
         const row = await db.get<OfferRow>(
-          `UPDATE offers SET kind = ?, title = ?, location = ?, price = ?, currency = ?, area_m2 = ?, rooms = ?, features = ?, description = ?,
+          `UPDATE offers SET kind = ?, title = ?, location = ?, price = ?, currency = ?, area_m2 = ?, rooms = ?, rooms_unit = ?, features = ?, description = ?,
            photos = COALESCE(?, photos), languages = COALESCE(?, languages), theme_design_id = COALESCE(?, theme_design_id), updated_at = datetime('now')
            WHERE id = ? RETURNING *`,
-          [fields.kind, fields.title, fields.location, fields.price, fields.currency, fields.area_m2, fields.rooms, JSON.stringify(fields.features),
+          [fields.kind, fields.title, fields.location, fields.price, fields.currency, fields.area_m2, fields.rooms, fields.rooms_unit, JSON.stringify(fields.features),
             fields.description, photos ? JSON.stringify(photos) : null, body.languages ? JSON.stringify(body.languages) : null,
             body.theme_design_id ?? null, existing.offer_id],
         );

@@ -60,6 +60,8 @@ CREATE TABLE IF NOT EXISTS offers (
   currency TEXT NOT NULL DEFAULT 'EUR',
   area_m2 REAL,
   rooms INTEGER,
+  -- What rooms counts: 'rooms', or 'bedrooms' (VIDORO gives only those).
+  rooms_unit TEXT NOT NULL DEFAULT 'rooms',
   floor TEXT,
   -- JSON arrays, like brand_kits. photos: /api/uploads/<key> URLs in the user's order;
   -- languages: a subset of sk, ru, pl, en.
@@ -163,5 +165,20 @@ CREATE TABLE IF NOT EXISTS offer_steps (
   updated_at TEXT DEFAULT (datetime('now')),
   approved_at TEXT,
   PRIMARY KEY (offer_id, step, language),
+  FOREIGN KEY (offer_id) REFERENCES offers(id) ON DELETE CASCADE
+);
+
+-- The generated pictures of an offer's concept theme (scenes.ts), one set per
+-- offer: making it again replaces it.
+CREATE TABLE IF NOT EXISTS offer_scenes (
+  offer_id TEXT PRIMARY KEY,
+  -- Hash of what it was made from (theme fields, photos, area); another one means stale
+  signature TEXT NOT NULL,
+  -- generating | ready | failed
+  status TEXT NOT NULL,
+  -- JSON: { parts: { <theme field>: upload URL }, skyline }
+  data TEXT,
+  error TEXT,
+  updated_at TEXT DEFAULT (datetime('now')),
   FOREIGN KEY (offer_id) REFERENCES offers(id) ON DELETE CASCADE
 );

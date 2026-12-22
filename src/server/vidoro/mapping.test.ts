@@ -90,6 +90,7 @@ test("a currency that is not a three-letter code falls back to EUR, a code like 
 test("rooms take beds only when it is a whole number of zero or more", () => {
   const cases: [unknown, number | null][] = [[3, 3], [0, 0], [2.5, null], [-1, null], [null, null], ["3", null]];
   for (const [beds, rooms] of cases) {
+    assert.equal(toOfferFields(vidoroOffer({ beds })).rooms_unit, "bedrooms");
     assert.equal(toOfferFields(vidoroOffer({ beds })).rooms, rooms, `rooms for beds ${JSON.stringify(beds)}`);
   }
 });

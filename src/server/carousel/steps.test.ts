@@ -8,6 +8,7 @@ import { crc32, deflateSync } from "node:zlib";
 import { createServerApp } from "../app";
 import { openDatabase } from "../db";
 import { createLocalStorage } from "../storage/local";
+import { bindShortWords } from "./generations";
 import type { CaptionStepInput, CaptionTexts, CarouselGenerator, Language, PhotoPlan, PhotosStepInput, SlideTexts, StepGenerator, TextsStepInput } from "./generator";
 
 // The approval flow through its routes: in-memory SQLite, local uploads and a
@@ -246,7 +247,7 @@ test("the whole flow: each step opens once the one before is approved, and the a
   assert.deepEqual(slides.data.slides, ["cover", "gallery", "gallery", "cta"]);
   const design = await json<{ pages: { title: string; canvas_json: string }[] }>("GET", `/api/designs/${slides.data.design_id}`);
   assert.equal(design.pages.length, 4);
-  assert.ok(design.pages[0].canvas_json.includes(TEXTS.sk.headline), "the cover carries the approved headline");
+  assert.ok(design.pages[0].canvas_json.includes(bindShortWords(TEXTS.sk.headline)), "the cover carries the approved headline");
   await approve(offer.id, "slides", "sk");
 
   await run(offer.id, "caption", "sk");
@@ -476,4 +477,44 @@ test("db.atomic rolls back every statement when its callback throws", async () =
   await db.atomic((tx) => tx.run("INSERT INTO t (n) VALUES (2)"));
   assert.equal((await db.get<{ c: number }>("SELECT count(*) AS c FROM t"))!.c, 1);
   await db.close();
+});
+
+test("texts with a stock phrase or an invented number get one more request naming the problems; what remains is kept as warnings", async (t) => {
+  const { generator: base, control } = fakeSteps();
+  const answers: SlideTexts[] = [
+    { ...TEXTS.sk, headline: "Váš nový domov, 5 izieb" },
+    { ...TEXTS.sk, subline: "Predaj · 99 m²" },
+  ];
+  const steps: StepGenerator = { ...base, async texts(input) {
+    control.calls.texts.push(input);
+    return answers.shift()!;
+  } };
+  const { offerFor, approve, run } = await startApp(t, { steps });
+  const offer = await offerFor(["sk"]);
+  await approve(offer.id, "object");
+  await run(offer.id, "photos");
+  await approve(offer.id, "photos");
+  await approve(offer.id, "design");
+
+  const texts = await run(offer.id, "texts", "sk");
+  assert.equal(control.calls.texts.length, 2, "one retry, no more");
+  const problems = control.calls.texts[1].problems ?? [];
+  assert.ok(problems.some((problem) => problem.includes("váš nový domov")), problems.join("\n"));
+  assert.ok(problems.some((problem) => problem.includes('"5"')), problems.join("\n"));
+  assert.equal(control.calls.texts[1].current?.headline, "Váš nový domov, 5 izieb", "the retry sees the answer to fix");
+  assert.equal(texts.status, "ready");
+  assert.equal(texts.data.subline, "Predaj · 99 m²");
+  assert.deepEqual(texts.warnings, [{ code: "number_not_in_offer", field: "subline", value: "99" }]);
+});
+
+test("editing the photos of a new offer leaves a design nobody approved yet as ready, not stale", async (t) => {
+  const { offerFor, approve, json, step } = await startApp(t);
+  const offer = await offerFor(["sk"]);
+  await approve(offer.id, "object");
+  await json("PUT", `/api/offers/${offer.id}/steps/photos`, { cover: 0, pairs: [[1, 2]], cta_photo: 3 });
+  assert.equal((await step(offer.id, "design")).status, "ready");
+  await approve(offer.id, "photos");
+  await approve(offer.id, "design");
+  await json("PUT", `/api/offers/${offer.id}/steps/photos`, { cover: 1, pairs: [[0, 2]], cta_photo: 3 });
+  assert.equal((await step(offer.id, "design")).status, "stale", "an approval is still taken back");
 });
