@@ -9,8 +9,9 @@ import {
   GenerationError, SLIDE_FIELDS, type CaptionField, type Language, type CaptionTexts, type PhotoPrefs, type SlideField, type SlideTexts, type StepGenerator,
 } from "./generator.js";
 import {
-  MAX_PHOTOS, brandLogo, factsOf, loadTheme, mapLimit, measure, readPhoto, slideOrder, buildCarousel, type Offer, type Photo,
+  MAX_PHOTOS, brandLogo, factsOf, loadTheme, mapLimit, measure, readPhoto, buildCarousel, themeFields, type Offer, type Photo,
 } from "./generations.js";
+import { partsOf, requireScene } from "./scenes.js";
 import { TEXT_LIMITS, lengthWarnings, numberWarnings, slopWarnings, type Warning } from "./quality.js";
 import {
   StepError, checkPhotoPlan, describe, guardOpen, invalidateAfter, rowsOf, stepData, syncCarousels, viewOf,
@@ -153,6 +154,9 @@ async function produce(deps: StepRunDeps, offer: Offer, language: string, option
     }
     if (prefs.cover !== null && prefs.excluded.includes(prefs.cover)) throw new StepError("The pinned cover is also excluded.", 400);
     const photos = await mapLimit(offer.photos, PHOTO_CONCURRENCY, (url, index) => readPhoto(storage, url, index));
+    // The theme is chosen after the photos, but an offer always has one: its concept may need a certain cover.
+    const theme = await loadTheme(db, offer.theme_design_id);
+    const needsSky = !!theme && partsOf(themeFields(theme.pages)).some((part) => part !== "scene_digits");
     const usable = photos.length - prefs.excluded.length;
     if (usable < 1) throw new StepError("Every photo is excluded; keep at least one.", 400);
     const ask = (problems?: string[]) => generator.photos({
@@ -160,6 +164,7 @@ async function produce(deps: StepRunDeps, offer: Offer, language: string, option
       photos: photos.map((photo, index) => ({ index, jpeg: photo.jpeg })),
       galleryPairs: galleryPairsFor(usable),
       seamless: offer.seamless,
+      needsSky,
       prefs,
       problems,
     });
@@ -260,8 +265,8 @@ export async function buildSlides(deps: Pick<StepRunDeps, "db" | "storage">, off
   checkPhotoPlan(plan, offer.photos.length);
   const photos = await photoSizes(storage, offer.photos);
   const logo = await brandLogo(db, storage, offer.brand_kit_id);
-  const built = buildCarousel(theme, offer, plan, texts, photos, logo);
-  const kinds = slideOrder(theme.pages).flatMap((kind) => (kind === "gallery" ? plan.pairs.map(() => "gallery") : [kind]));
+  const scene = await requireScene(db, storage, offer, theme);
+  const built = buildCarousel(theme, offer, language as Language, plan, texts, photos, logo, scene);
   const name = `${offer.title} — ${language.toUpperCase()}`;
 
   return db.atomic((tx) => {
@@ -292,7 +297,7 @@ export async function buildSlides(deps: Pick<StepRunDeps, "db" | "storage">, off
       tx.run("INSERT INTO pages (id, design_id, title, canvas_json, sort_order) VALUES (?, ?, ?, ?, ?)",
         [crypto.randomUUID(), designId, page.title, page.canvas_json, index]);
     }
-    const data: SlidesData = { carousel_id: carouselId, design_id: designId, slides: kinds };
+    const data: SlidesData = { carousel_id: carouselId, design_id: designId, slides: built.kinds };
     tx.run(
       `UPDATE offer_steps SET status = 'ready', data = ?, warnings = ?, error = NULL, approved_at = NULL, revision = revision + 1,
        updated_at = datetime('now') WHERE offer_id = ? AND step = 'slides' AND language = ?`,

@@ -15,6 +15,7 @@ import { mergeCanvas, readCanvas } from "../shared/canvas-merge.js";
 import type { CarouselGenerator, StepGenerator } from "./carousel/generator.js";
 import { mountCarouselRoutes } from "./carousel/routes.js";
 import { mountSlideRoutes } from "./carousel/slide-routes.js";
+import type { ImageEditor } from "./carousel/image-editor.js";
 import type { VidoroClient } from "./vidoro/client.js";
 import { mountVidoroRoutes } from "./vidoro/routes.js";
 
@@ -38,13 +39,15 @@ export interface ServerDeps {
   generator?: CarouselGenerator;
   /** Writes one step of the approval flow at a time; absent when ANTHROPIC_API_KEY is not set. */
   stepGenerator?: StepGenerator;
+  /** Edits photos for the scenes of concept themes; absent when OPENROUTER_API_KEY is not set. */
+  imageEditor?: ImageEditor;
   /** Reads the VIDORO CRM for the offer import; absent when VIDORO_API_URL is not set. */
   vidoro?: VidoroClient;
 }
 
 // Every route, wired to the dependencies it is handed: main.ts passes the real
 // SQLite file, storage driver and browser; tests pass in-memory stand-ins.
-export function createServerApp({ db, storage, renderer, config, generator, stepGenerator, vidoro }: ServerDeps) {
+export function createServerApp({ db, storage, renderer, config, generator, stepGenerator, imageEditor, vidoro }: ServerDeps) {
   // A body that fails its schema answers 400 { error: "<field path>: <message>" }, like every other error.
   const app = new OpenAPIHono({
     defaultHook: (result, c) => {
@@ -947,7 +950,7 @@ export function createServerApp({ db, storage, renderer, config, generator, step
     });
   });
 
-  mountCarouselRoutes(app, { db, storage, generator, stepGenerator, model: config.carouselModel, renderPage });
+  mountCarouselRoutes(app, { db, storage, generator, stepGenerator, imageEditor, model: config.carouselModel, renderPage });
   mountSlideRoutes(app, { db, renderPage });
   mountVidoroRoutes(app, { db, storage, vidoro });
 

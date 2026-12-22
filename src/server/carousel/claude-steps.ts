@@ -61,7 +61,8 @@ const ROLE = {
 
 const describeSlides = (slides: string[]) => slides.map((kind, index) => {
   const what = kind === "cover" ? "cover" : kind === "gallery" ? "gallery page (two photos)" : kind === "cta" ? "closing call-to-action slide"
-    : kind === "panorama" ? "panorama slice" : `the agency's fixed page "${kind}"`;
+    : kind === "panorama" ? "panorama slice" : kind.toLowerCase() === "facts" ? "key facts of the property (area, rooms, floor, price)"
+    : kind.toLowerCase() === "details" ? "two photos of the property with a short caption" : `the agency's fixed page "${kind}"`;
   return `${index + 1}. ${what}`;
 }).join("\n");
 
@@ -127,7 +128,7 @@ export function createClaudeStepGenerator({ client, model, effort = "high", libr
 
   return {
     async photos(input: PhotosStepInput): Promise<PhotoPlan> {
-      const { offer, photos, galleryPairs, seamless, prefs, problems } = input;
+      const { offer, photos, galleryPairs, seamless, needsSky, prefs, problems } = input;
       const content: Anthropic.Beta.BetaContentBlockParam[] = photos.flatMap(({ index, jpeg }) => [
         { type: "text" as const, text: `Photo ${index}${prefs.excluded.includes(index) ? " (excluded: do not use)" : ""}` },
         { type: "image" as const, source: { type: "base64" as const, media_type: "image/jpeg" as const, data: Buffer.from(jpeg).toString("base64") } },
@@ -140,6 +141,9 @@ export function createClaudeStepGenerator({ client, model, effort = "high", libr
           `${photos.length} photos, numbered 0 to ${photos.length - 1}.`,
           `Gallery: aim for ${galleryPairs} pair(s); fewer if the photos do not support them.`,
           prefs.cover !== null ? `The agent pinned photo ${prefs.cover} as the cover.` : "Choose the cover yourself.",
+          needsSky && prefs.cover === null
+            ? "The theme needs an exterior cover: the whole building, its roof not cut off by the frame, with clear sky above it. If no photo has that, take the closest one and say so in its note."
+            : "",
           prefs.excluded.length ? `Excluded by the agent, never use: ${prefs.excluded.join(", ")}.` : "",
           seamless ? "A panorama across slides is wanted if one photo is wide enough; otherwise null." : "No panorama: return null.",
         ].filter(Boolean).join("\n\n") + problemsText(problems),

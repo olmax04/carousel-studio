@@ -6,6 +6,9 @@
 import { createHash } from "node:crypto";
 import type { Database } from "../db.js";
 import { rocsThemes } from "./rocs-themes.js";
+import { sceneThemes } from "./scene-themes.js";
+import { themeFields } from "./generations.js";
+import { partsOf, themeRequirements } from "./scenes.js";
 import { H, SAMPLE, W, frame, photo, shade, standing, text } from "./theme-parts.js";
 import { vidoroThemes } from "./vidoro-themes.js";
 
@@ -17,35 +20,44 @@ export const roleOf = (title: string): Role | null => {
   return (ROLES as string[]).includes(role) ? (role as Role) : null;
 };
 
+/**
+ * Two more page titles the pipeline fills: "facts" (left out when the offer has none of the facts on it) and
+ * "details" (takes the first gallery pair, left out without one). Any other page is copied as it is.
+ */
+export const isFacts = (title: string) => title.trim().toLowerCase() === "facts";
+export const isDetails = (title: string) => title.trim().toLowerCase() === "details";
+
 export interface Theme {
   id: string;
   name: string;
   width: number;
   height: number;
   roles: Role[];
+  /** What the theme asks of the offer; empty for most. */
+  requirements: string[];
+  /** Whether it needs a generated scene (GET /api/offers/{id}/scene). */
+  scene: boolean;
 }
 
-/** Template designs that have at least a cover page, newest edit first. */
 /** Whether an offer may name the design as its theme. */
 export async function isTemplateDesign(db: Database, designId: string): Promise<boolean> {
   return !!await db.get("SELECT id FROM designs WHERE id = ? AND is_template = 1", [designId]);
 }
 
+/** Template designs that have at least a cover page, newest edit first. */
 export async function listThemes(db: Database): Promise<Theme[]> {
   const designs = await db.query<{ id: string; name: string; width: number; height: number }>(
     "SELECT id, name, width, height FROM designs WHERE is_template = 1 ORDER BY updated_at DESC, rowid DESC",
   );
   const themes: Theme[] = [];
   for (const design of designs) {
-    const roles = await themeRoles(db, design.id);
-    if (roles.includes("cover")) themes.push({ ...design, roles });
+    const pages = await db.query<{ title: string; canvas_json: string }>("SELECT title, canvas_json FROM pages WHERE design_id = ? ORDER BY sort_order", [design.id]);
+    const roles = ROLES.filter((role) => pages.some((page) => roleOf(page.title) === role));
+    if (!roles.includes("cover")) continue;
+    const fields = themeFields(pages);
+    themes.push({ ...design, roles, requirements: themeRequirements(fields), scene: partsOf(fields).length > 0 });
   }
   return themes;
-}
-
-export async function themeRoles(db: Database, designId: string): Promise<Role[]> {
-  const pages = await db.query<{ title: string }>("SELECT title FROM pages WHERE design_id = ? ORDER BY sort_order", [designId]);
-  return ROLES.filter((role) => pages.some((page) => roleOf(page.title) === role));
 }
 
 // ── Estate ──────────────────────────────────────────────────────────────
@@ -107,7 +119,7 @@ const FIRST_VERSIONS: Record<string, string> = {
   "theme-vidoro-obsidian": "b6ca6d9a628329468aa5ae58ee1c0a40bcce24942caaaa845b88c2858203d815",
 };
 
-export const builtInThemes = () => [{ id: ESTATE_ID, name: "Estate", pages: estatePages() }, ...vidoroThemes(), ...rocsThemes()];
+export const builtInThemes = () => [{ id: ESTATE_ID, name: "Estate", pages: estatePages() }, ...vidoroThemes(), ...rocsThemes(), ...sceneThemes()];
 
 /** Seed built-ins when missing, and replace one still exactly as first shipped; an edited theme is the user's and stays. */
 export async function seedThemes(db: Database, firstVersions = FIRST_VERSIONS): Promise<void> {

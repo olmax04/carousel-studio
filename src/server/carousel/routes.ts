@@ -9,9 +9,12 @@ import type { Storage } from "../storage/index.js";
 import { getUpload } from "../uploads.js";
 import { contentDisposition, exportCarousel, exportOffer, ExportError } from "./export.js";
 import type { CarouselGenerator, Language } from "./generator.js";
-import { MAX_PHOTOS, loadTheme, startGeneration, type GenerationRow, type Offer } from "./generations.js";
+import { themeFields, MAX_PHOTOS, loadTheme, startGeneration, type GenerationRow, type Offer } from "./generations.js";
 import { isTemplateDesign, listThemes } from "./themes.js";
 import type { StepGenerator } from "./generator.js";
+import type { ImageEditor } from "./image-editor.js";
+import { mountSceneRoutes } from "./scene-routes.js";
+import { partsOf } from "./scenes.js";
 import { mountStepRoutes } from "./step-routes.js";
 import { offerChanged } from "./steps.js";
 
@@ -22,6 +25,8 @@ export interface CarouselRouteDeps {
   generator?: CarouselGenerator;
   /** Writes one step at a time; absent when ANTHROPIC_API_KEY is not set. */
   stepGenerator?: StepGenerator;
+  /** Paints the skies and mattes of the scenes; absent when OPENROUTER_API_KEY is not set. */
+  imageEditor?: ImageEditor;
   model?: string;
   renderPage: RenderPage;
 }
@@ -103,6 +108,8 @@ const ThemeSchema = z.object({
   width: z.number(),
   height: z.number(),
   roles: z.array(z.enum(["cover", "gallery", "cta"])),
+  requirements: z.array(z.string()).describe("What the theme asks of the offer, in words"),
+  scene: z.boolean().describe("Needs a generated scene: POST /api/offers/{id}/scene"),
 });
 
 export type OfferRow = Omit<Offer, "features" | "photos" | "languages" | "seamless"> & {
@@ -141,9 +148,10 @@ export async function insertOffer(db: Database, input: z.input<typeof OfferBodyS
   return toOffer(row!);
 }
 
-export function mountCarouselRoutes(app: OpenAPIHono, { db, storage, generator, stepGenerator, model, renderPage }: CarouselRouteDeps) {
+export function mountCarouselRoutes(app: OpenAPIHono, { db, storage, generator, stepGenerator, imageEditor, model, renderPage }: CarouselRouteDeps) {
   const { query, get, run } = db;
   mountStepRoutes(app, { db, storage, generator: stepGenerator, model });
+  mountSceneRoutes(app, { db, storage, editor: imageEditor });
 
   const readOffer = async (id: string) => {
     const row = await get<OfferRow>("SELECT * FROM offers WHERE id = ?", [id]);
@@ -282,7 +290,9 @@ export function mountCarouselRoutes(app: OpenAPIHono, { db, storage, generator, 
     if (offer.photos.length === 0) return c.json({ error: "photos: add at least one photo to the offer." }, 400);
     if (offer.photos.length > MAX_PHOTOS) return c.json({ error: `photos: at most ${MAX_PHOTOS} photos can be generated from; remove ${offer.photos.length - MAX_PHOTOS}.` }, 400);
     if (offer.languages.length === 0) return c.json({ error: "languages: choose at least one language." }, 400);
-    if (!await loadTheme(db, offer.theme_design_id)) return c.json({ error: "theme_design_id: the theme must be a template design with a cover page." }, 400);
+    const theme = await loadTheme(db, offer.theme_design_id);
+    if (!theme) return c.json({ error: "theme_design_id: the theme must be a template design with a cover page." }, 400);
+    if (partsOf(themeFields(theme.pages)).length) return c.json({ error: "theme_design_id: this theme needs a scene, which is made and approved step by step (POST /api/offers/{id}/scene)." }, 400);
     const generation = await startGeneration({ db, storage, generator, model }, offer as Offer);
     if (!generation) return c.json({ error: "A generation is already running for this offer. Wait for it to finish." }, 409);
     return c.json({ generation: { ...generation, carousel_ids: [] } }, 202);

@@ -12,7 +12,7 @@ export interface DesignPages {
   pages: Array<{ id: string; sort_order: number }>;
 }
 
-const KIND_LABELS: Record<string, string> = { cover: "Обложка", gallery: "Галерея", cta: "Финал" };
+const KIND_LABELS: Record<string, string> = { cover: "Обложка", gallery: "Галерея", cta: "Финал", Facts: "Факты", Details: "Детали" };
 
 /** A slide's PNG, `n` from 1; `version` makes the browser draw it again after a change. */
 export const slideSrc = (carouselId: string, n: number, version: string, maxSize = 360) =>

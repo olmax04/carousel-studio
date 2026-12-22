@@ -116,6 +116,8 @@ export interface PhotosStepInput {
   galleryPairs: number;
   /** Whether a panorama across slides is wanted. */
   seamless: boolean;
+  /** The theme sets its cover in open sky: the cover must be a whole facade with sky above the roof. */
+  needsSky?: boolean;
   prefs: PhotoPrefs;
   /** Problems found in a previous answer, to be fixed this time. */
   problems?: string[];

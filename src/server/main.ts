@@ -5,6 +5,7 @@ import { serveStatic } from "@hono/node-server/serve-static";
 import { createServerApp } from "./app.js";
 import { createClaudeGenerator } from "./carousel/claude.js";
 import { createClaudeStepGenerator } from "./carousel/claude-steps.js";
+import { createOpenRouterEditor } from "./carousel/image-editor.js";
 import { loadSkillLibrary } from "./carousel/skills.js";
 import { failInterruptedGenerations } from "./carousel/generations.js";
 import { seedThemes } from "./carousel/themes.js";
@@ -34,10 +35,12 @@ const stepGenerator = anthropic
     library: await loadSkillLibrary(), skills: config.carouselSkills,
   })
   : undefined;
+// Without a key the scenes of concept themes that need the image model answer 503.
+const imageEditor = config.openrouterApiKey ? createOpenRouterEditor(config.openrouterApiKey) : undefined;
 // Without VIDORO_API_URL the VIDORO import answers 503.
 const vidoro = config.vidoro ? createVidoroClient(config.vidoro) : undefined;
 const app = createServerApp({
-  db, storage, renderer, generator, stepGenerator, vidoro,
+  db, storage, renderer, generator, stepGenerator, imageEditor, vidoro,
   config: { openrouterApiKey: config.openrouterApiKey, carouselModel: config.carouselModel, crmEmbedOrigin: config.crmEmbedOrigin },
 });
 

@@ -20,6 +20,10 @@ export interface Theme {
   name: string;
   width: number;
   height: number;
+  /** What the theme asks of the object, in words. */
+  requirements: string[];
+  /** Its cover is built around a generated scene. */
+  scene: boolean;
 }
 
 /** What every step screen gets. */

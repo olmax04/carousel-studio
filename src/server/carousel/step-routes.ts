@@ -12,6 +12,7 @@ import {
 import { MAX_PHOTOS, loadTheme, type Offer } from "./generations.js";
 import { toOffer, type OfferRow } from "./routes.js";
 import { buildSlides, captionWarnings, slideTextWarnings, startStepRun, type RunOptions } from "./step-runs.js";
+import { requireScene } from "./scenes.js";
 import {
   CaptionTextsSchema, PhotoPrefsSchema, PhotosDataSchema, STEPS, SlideTextsSchema, StepError, approveStep, checkPhotoPlan, editStep, isPerLanguage,
   guardOpen, readSteps, rowsOf, stepData, type PhotosData, type SlidesData, type Step, type StepRow,
@@ -104,7 +105,9 @@ export function mountStepRoutes(app: OpenAPIHono, { db, storage, generator, mode
     },
     async design(offer) {
       if (offer.languages.length === 0) throw new StepError("languages: choose at least one language.", 400);
-      if (!await loadTheme(db, offer.theme_design_id)) throw new StepError("theme_design_id: the theme must be a template design with a cover page.", 400);
+      const theme = await loadTheme(db, offer.theme_design_id);
+      if (!theme) throw new StepError("theme_design_id: the theme must be a template design with a cover page.", 400);
+      await requireScene(db, storage, offer, theme);
       if (offer.brand_kit_id && !await db.get("SELECT id FROM brand_kits WHERE id = ?", [offer.brand_kit_id])) {
         throw new StepError("brand_kit_id: the brand kit no longer exists; choose another.", 400);
       }

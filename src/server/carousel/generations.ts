@@ -11,8 +11,10 @@ import type { Storage } from "../storage/index.js";
 import { getUpload } from "../uploads.js";
 import { containFit, coverFit } from "./cover-fit.js";
 import { GenerationError, type CarouselGenerator, type Language, type OfferFacts, type Plan, type PlanTexts, type SlideTexts, type TextField, SLIDE_FIELDS } from "./generator.js";
-import { TEXT_LIMITS, lengthWarnings, numberWarnings, safeZoneWarnings, type NumberFacts, type Warning } from "./quality.js";
-import { roleOf } from "./themes.js";
+import { TEXT_LIMITS, lengthWarnings, numberWarnings, safeZoneWarnings, type Warning } from "./quality.js";
+import { SCENE_SIZES, type Scene, type ScenePart } from "./scene-image.js";
+import { factTexts, fitValue, standBehind } from "./scene-texts.js";
+import { isDetails, isFacts, roleOf } from "./themes.js";
 
 /** The generator sees at most this many photos; an offer with more cannot be generated. */
 export const MAX_PHOTOS = 20;
@@ -67,6 +69,7 @@ export async function failInterruptedGenerations(db: Database): Promise<void> {
   const message = "The server restarted before this generation finished. Start it again.";
   await db.run("UPDATE generations SET status = 'failed', error = ?, finished_at = datetime('now') WHERE status IN ('queued', 'running')", [message]);
   await db.run("UPDATE offer_steps SET status = 'failed', error = ?, updated_at = datetime('now') WHERE status = 'generating'", [message]);
+  await db.run("UPDATE offer_scenes SET status = 'failed', error = ? WHERE status = 'generating'", ["Сервер перезапустился, пока сцена создавалась. Создайте её ещё раз."]);
 }
 
 /**
@@ -98,6 +101,17 @@ type Node = Record<string, unknown>;
 const fieldNameOf = (object: Node) => (typeof object.fieldName === "string" ? object.fieldName.trim() : "");
 const isImage = (object: Node) => String(object.type).toLowerCase() === "image";
 
+/** The names of the pages' fields, groups included. */
+export function themeFields(pages: { canvas_json: string }[]): Set<string> {
+  const names = new Set<string>();
+  const queue = pages.flatMap((page) => readCanvas(page.canvas_json).objects as Node[]);
+  for (let i = 0; i < queue.length; i++) {
+    if (fieldNameOf(queue[i])) names.add(fieldNameOf(queue[i]));
+    if (Array.isArray(queue[i].objects)) queue.push(...(queue[i].objects as Node[]));
+  }
+  return names;
+}
+
 /** Whether any object on the page (groups included) is an image field with this name. */
 function hasImageField(canvasJson: string, name: string) {
   const queue: Node[] = [...(readCanvas(canvasJson).objects as Node[])];
@@ -119,7 +133,7 @@ function galleryPairs(pages: ThemePage[], photoCount: number) {
   return Math.min(4, Math.max(0, Math.floor((photoCount - 1 - ctaPhoto) / 2)));
 }
 
-/** The slides in the order buildCarousel makes them, "gallery" standing for one page per pair. */
+/** The slides a theme asks for, in order, "gallery" standing for one page per pair; BuiltPages.kinds has the ones really built. */
 export function slideOrder(pages: ThemePage[]) {
   const has = (role: string) => pages.some((page) => roleOf(page.title) === role);
   return [
@@ -214,6 +228,8 @@ export function validatePlan(plan: Plan, photoCount: number, languages: Language
 
 export interface BuiltPages {
   pages: { title: string; canvas_json: string }[];
+  /** What each page is: "cover", an extra page's title, "gallery" or "cta". */
+  kinds: string[];
   warnings: Warning[];
 }
 
@@ -225,18 +241,25 @@ export type BuildPlan = Pick<Plan, "cover" | "pairs" | "cta_photo" | "dropped">;
 /** A title with its one- and two-letter words (s, na, с, и, w, of) tied to the next word, so no line ends on one. */
 export const bindShortWords = (title: string) => title.replace(/(?<![\p{L}\p{N}])(\p{L}{1,2}) (?=\S)/gu, "$1\u00a0");
 
-/** One carousel's pages: cover, the theme's other pages as they are, one gallery page per pair, cta. */
-export function buildCarousel(theme: Theme, offer: Pick<Offer, "contact"> & NumberFacts, plan: BuildPlan, texts: SlideTexts,
-  photos: Photo[], logo: Logo): BuiltPages {
+/**
+ * One carousel's pages: cover, the theme's other pages (facts and details filled, the rest as they are),
+ * one gallery page per pair the details page has not taken, cta.
+ * `scene` fills the picture fields of a concept theme (scenes.ts); null for the others.
+ */
+export function buildCarousel(theme: Theme, offer: OfferFacts, language: Language, plan: BuildPlan, texts: SlideTexts,
+  photos: Photo[], logo: Logo, scene: Scene | null = null): BuiltPages {
   const byRole = (role: string) => theme.pages.find((page) => roleOf(page.title) === role);
   const cover = byRole("cover")!;
   const gallery = byRole("gallery");
   const cta = byRole("cta");
   const extras = theme.pages.filter((page) => roleOf(page.title) === null);
 
+  const facts = factTexts(offer, language, texts.price);
   const common: Record<string, number> = { cover_photo: plan.cover, cta_photo: plan.cta_photo ?? plan.cover };
   const fill = (page: ThemePage, images: Record<string, number>) => {
     const values: Record<string, string> = {
+      ...facts,
+      ...scene?.parts,
       headline: bindShortWords(texts.headline),
       subline: texts.subline,
       price: texts.price,
@@ -251,7 +274,15 @@ export function buildCarousel(theme: Theme, offer: Pick<Offer, "contact"> & Numb
     const fit = (objects: Node[]): Node[] => objects.flatMap((object) => {
       const name = fieldNameOf(object);
       if (name === "logo" && !logo) return [];
+      // A fact the offer does not have leaves no empty line, and takes the icon next to it and the panel behind it along.
+      if (facts[name] === "" || facts[String(object.layerId).replace(/-(icon|back)$/, "")] === "") return [];
       let out = object;
+      if ((name === "status_word" || name === "fact_word") && scene?.skyline) out = standBehind(object, facts[name], scene.skyline);
+      if (/^fact_\d_value$/.test(name)) out = fitValue(object, facts[name]);
+      if (isImage(object) && scene?.parts[name as ScenePart]) {
+        const size = SCENE_SIZES[name as ScenePart];
+        out = coverFit(object, size.width, size.height);
+      }
       if (isImage(object) && Object.hasOwn(images, name)) out = coverFit(object, photos[images[name]].width, photos[images[name]].height);
       else if (isImage(object) && name === "logo" && logo?.size) out = containFit(object, logo.size.width, logo.size.height);
       if (Array.isArray(out.objects)) out = { ...out, objects: fit(out.objects as Node[]) };
@@ -261,12 +292,26 @@ export function buildCarousel(theme: Theme, offer: Pick<Offer, "contact"> & Numb
     return { title: page.title, canvas_json: JSON.stringify({ ...canvas, objects: fit(canvas.objects) }) };
   };
 
-  const pages = [
-    fill(cover, common),
-    ...extras.map((page) => ({ title: page.title, canvas_json: page.canvas_json })),
-    ...(gallery ? plan.pairs.map(([left, right]) => fill(gallery, { ...common, left_photo: left, right_photo: right })) : []),
-    ...(cta ? [fill(cta, common)] : []),
+  const pairs = [...plan.pairs];
+  const withPair = (page: ThemePage, [left, right]: [number, number]) => fill(page, { ...common, left_photo: left, right_photo: right });
+  const extra = (page: ThemePage) => {
+    if (isDetails(page.title)) {
+      const pair = pairs.shift();
+      return pair ? [withPair(page, pair)] : [];
+    }
+    if (isFacts(page.title)) {
+      const shown = [...themeFields([page])].filter((name) => name.startsWith("fact_"));
+      return shown.some((name) => facts[name]) ? [fill(page, common)] : [];
+    }
+    return [{ title: page.title, canvas_json: page.canvas_json }];
+  };
+  const slides = [
+    { kind: "cover", page: fill(cover, common) },
+    ...extras.flatMap(extra).map((page) => ({ kind: page.title, page })),
+    ...(gallery ? pairs.map((pair) => ({ kind: "gallery", page: withPair(gallery, pair) })) : []),
+    ...(cta ? [{ kind: "cta", page: fill(cta, common) }] : []),
   ];
+  const pages = slides.map(({ page }) => page);
 
   const written: Partial<Record<TextField, string>> = Object.fromEntries(SLIDE_FIELDS.map((field) => [field, texts[field]]));
   const warnings: Warning[] = [
@@ -275,7 +320,7 @@ export function buildCarousel(theme: Theme, offer: Pick<Offer, "contact"> & Numb
     ...safeZoneWarnings(pages.map((page) => readCanvas(page.canvas_json) as { objects: Node[] }), theme.width),
     ...(plan.dropped.length ? [{ code: "photos_dropped" as const, count: plan.dropped.length }] : []),
   ];
-  return { pages, warnings };
+  return { pages, kinds: slides.map(({ kind }) => kind), warnings };
 }
 
 interface Built extends BuiltPages {
@@ -307,9 +352,9 @@ async function runGeneration({ db, storage, generator }: GenerationDeps, offer: 
     // Everything is built before anything is written, so a failure leaves no half carousel.
     const built: Built[] = languages.map((language) => {
       const texts = plan.languages.find((entry) => entry.language === language)!;
-      const { pages, warnings } = buildCarousel(theme, offer, plan, texts, photos, logo);
+      const { pages, kinds, warnings } = buildCarousel(theme, offer, language, plan, texts, photos, logo);
       return {
-        language, texts, pages,
+        language, texts, pages, kinds,
         warnings: [
           ...warnings,
           ...numberWarnings(offer, { caption: texts.caption }),

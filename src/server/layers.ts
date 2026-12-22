@@ -43,7 +43,7 @@ export function parseDataUrl(url: string): LayerImage | null {
   return { mime: match[1], bytes };
 }
 
-function toDataUrl({ mime, bytes }: LayerImage): string {
+export function toDataUrl({ mime, bytes }: LayerImage): string {
   let binary = "";
   for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
   return `data:${mime};base64,${btoa(binary)}`;

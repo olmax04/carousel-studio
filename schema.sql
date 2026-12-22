@@ -165,3 +165,18 @@ CREATE TABLE IF NOT EXISTS offer_steps (
   PRIMARY KEY (offer_id, step, language),
   FOREIGN KEY (offer_id) REFERENCES offers(id) ON DELETE CASCADE
 );
+
+-- The generated pictures of an offer's concept theme (scenes.ts), one set per
+-- offer: making it again replaces it.
+CREATE TABLE IF NOT EXISTS offer_scenes (
+  offer_id TEXT PRIMARY KEY,
+  -- Hash of what it was made from (theme fields, photos, area); another one means stale
+  signature TEXT NOT NULL,
+  -- generating | ready | failed
+  status TEXT NOT NULL,
+  -- JSON: { parts: { <theme field>: upload URL }, skyline }
+  data TEXT,
+  error TEXT,
+  updated_at TEXT DEFAULT (datetime('now')),
+  FOREIGN KEY (offer_id) REFERENCES offers(id) ON DELETE CASCADE
+);

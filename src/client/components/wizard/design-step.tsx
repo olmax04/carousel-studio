@@ -5,6 +5,7 @@ import { emptyOfferForm, type Language, type OfferField, type SlideFormat } from
 import { LANGUAGES } from "../../lib/offer-labels";
 import { FieldRow, Section, errorId, inputId } from "./form-parts";
 import type { ScreenProps } from "./offer-wizard";
+import { ScenePanel, useScene } from "./scene-panel";
 import { StepBar, StepNotices, useStepCalls } from "./step-ui";
 
 const DESIGN_FIELDS: readonly OfferField[] = ["languages", "theme_design_id", "brand_kit_id", "format", "seamless", "notes"];
@@ -34,6 +35,11 @@ export function DesignStep({ offer, view, themes, brandKits, reload, advance, se
   const calls = useStepCalls(offer.id, "design", null, reload);
   const toggleLanguage = (code: Language, on: boolean) =>
     set("languages", LANGUAGES.map((l) => l.code).filter((c) => (c === code ? on : form.languages.includes(c))));
+  const theme = themes.find(({ id }) => id === form.theme_design_id);
+  const scene = useScene(offer, reload);
+  // The scene belongs to the saved theme; another one chosen here has none yet.
+  const themeSaved = form.theme_design_id === offer.theme_design_id;
+  const approveHint = theme?.scene && !(themeSaved && scene.view?.status === "ready") ? "Сначала создайте сцену для обложки." : null;
   const approve = async () => {
     if (!await save()) return;
     if (await calls.approve()) await advance();
@@ -72,6 +78,7 @@ export function DesignStep({ offer, view, themes, brandKits, reload, advance, se
           </div>
         )}
         {errors.theme_design_id && <p id={errorId("theme_design_id")} class="text-fine text-danger m-0">{errors.theme_design_id}</p>}
+        {theme && theme.requirements.length > 0 && <ScenePanel theme={theme} scene={scene} saved={themeSaved} busy={saving || !!calls.busy} save={save} />}
       </Section>
 
       <div class="grid gap-8 lg:grid-cols-2 items-start">
@@ -143,7 +150,7 @@ export function DesignStep({ offer, view, themes, brandKits, reload, advance, se
         </Section>
       </div>
 
-      <StepBar view={view} busy={calls.busy ?? (saving ? "save" : null)} approveLabel="Утвердить дизайн" onApprove={approve}>
+      <StepBar view={view} busy={calls.busy ?? (saving ? "save" : null)} approveLabel="Утвердить дизайн" approveHint={approveHint} onApprove={approve}>
         <button type="submit" class="btn btn-secondary" disabled={!dirty || saving}>
           <Save size={14} />
           {saving ? "Сохранение…" : "Сохранить"}
